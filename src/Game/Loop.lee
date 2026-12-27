@@ -1,0 +1,84 @@
+import Game.Draw
+import Game.Input
+
+/-! # The game loop
+
+`update` runs 60 times a second, however fast the screen is: each frame takes as many steps as time has passed. All of
+it is pure, so a test can play a game without a window (`tests/LoopTest.lee`). -/
+
+/-- A game whose state is a `σ`. -/
+structure Game (σ : Type) where
+  title : String
+  /-- The size of the picture in the game's own coordinates. The window scales it. -/
+  width : Nat := 800
+  height : Nat := 600
+  /-- The state at the start, from a random seed. -/
+  init : Nat → σ
+  /-- One step of 1/60 s. -/
+  update : Game.Input → σ → σ
+  draw : σ → List Game.Draw
+
+namespace Game
+
+/-- What comes in with a frame. -/
+structure FrameIn where
+  /-- Microseconds since some fixed moment. -/
+  now : Nat
+  mouseX : Float
+  mouseY : Float
+  /-- What happened since the frame before, in order. -/
+  events : List Event
+
+/-- Shows a game: opens a window of this title, width and height, and for each frame of the screen gives what came in
+and draws what it gets back. -/
+structure Backend where
+  run : String → Nat → Nat → (FrameIn → IO (List Draw)) → IO Unit
+
+/-- The game between two frames. -/
+structure Loop (σ : Type) where
+  state : σ
+  input : Input := {}
+  /-- When the last frame was. -/
+  last : Option Nat := none
+  /-- Time that has passed and is not played yet, in 1/60 µs, so that a step is exactly 1000000. It starts with half a
+  step: frames that come a little early or late still take one step each. -/
+  due : Nat := 500000
+
+/-- A frame takes at most this many steps. If the machine is too slow for more, the game slows down. -/
+def mostSteps : Nat := 5
+
+namespace Loop
+variable {σ : Type}
+
+def start (g : Game σ) (seed : Nat) : Loop σ := { state := g.init seed }
+
+/-- `n` steps. Only the first sees the keys as just pressed. -/
+def steps (g : Game σ) : Nat → Input → σ → σ
+  | 0, _, s => s
+  | n + 1, i, s => steps g n { i with fresh := [] } (g.update i s)
+
+/-- The game after a frame. Without a step in it, what was pressed waits for the next one. -/
+def frame (g : Game σ) (l : Loop σ) (f : FrameIn) : Loop σ :=
+  let input := f.events.foldl Input.after { l.input with mouseX := f.mouseX, mouseY := f.mouseY }
+  let passed := match l.last with
+    | some t => f.now - t
+    | none => 0
+  let due := l.due + passed * 60
+  let n := Nat.min (due / 1000000) mostSteps
+  { state := steps g n input l.state
+    input := if n == 0 then input else { input with fresh := [] }
+    last := some f.now
+    due := due % 1000000 }
+
+end Loop
+
+/-- Plays the game on a backend, from a seed. -/
+def runOn {σ : Type} (g : Game σ) (b : Backend) (seed : Nat) : IO Unit := do
+  let loop ← IO.mkRef (Loop.start g seed)
+  b.run g.title g.width g.height fun f => do
+    let l ← loop.get
+    let l := l.frame g f
+    loop.set l
+    return g.draw l.state
+
+end Game

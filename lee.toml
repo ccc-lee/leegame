@@ -1,0 +1,8 @@
+[package]
+name = "leegame"
+version = "0.1.0"
+description = "A 2D game engine for Lee: games are pure functions, drawn on leegui's window"
+main = "src/Game.lee"
+
+[dependencies]
+leegui = { path = "../leegui" }

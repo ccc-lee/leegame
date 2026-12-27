@@ -1,0 +1,15 @@
+import Game.Draw
+import Game.Input
+import Game.Loop
+import Game.Shape
+import Game.Canvas
+
+/-! # leegame: 2D games in Lee
+
+A game is three pure functions: `init` (from a random seed), `update` (one step of 1/60 s) and `draw` (a list of
+shapes). `Game.run` opens a window and plays it. See `doc/roadmap.md` for how the parts fit together. -/
+
+/-- Opens the window and plays the game until the window is closed. -/
+def Game.run {σ : Type} (g : Game σ) : IO Unit := do
+  let seed ← IO.unixNanos
+  g.runOn Game.canvas seed

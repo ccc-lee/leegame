@@ -1,0 +1,41 @@
+/-! # Keys and the mouse
+
+A key is named by its place on the keyboard, as in the browser's `KeyboardEvent.code`: `KeyA`, `Digit1`, `Space`,
+`Enter`, `ArrowLeft`. The mouse buttons are keys too: `Mouse0` (left), `Mouse1` (middle), `Mouse2` (right). -/
+
+namespace Game
+
+/-- A key went down or up. -/
+inductive Event where
+  | down (key : String)
+  | up (key : String)
+  deriving BEq, Repr
+
+structure Input where
+  /-- The keys that are down. -/
+  keys : List String := []
+  /-- The keys that went down since the last step. -/
+  fresh : List String := []
+  mouseX : Float := 0.0
+  mouseY : Float := 0.0
+
+namespace Input
+
+/-- Whether the key is down. -/
+def held (i : Input) (key : String) : Bool := i.keys.contains key
+
+/-- Whether the key went down since the last step, even if it is up again. -/
+def pressed (i : Input) (key : String) : Bool := i.fresh.contains key
+
+def heldAny (i : Input) (keys : List String) : Bool := keys.any i.held
+
+def pressedAny (i : Input) (keys : List String) : Bool := keys.any i.pressed
+
+/-- The input after an event. -/
+def after (i : Input) (e : Event) : Input :=
+  match e with
+  | .down k => if i.held k then i else { i with keys := k :: i.keys, fresh := k :: i.fresh }
+  | .up k => { i with keys := i.keys.filter (· != k) }
+
+end Input
+end Game

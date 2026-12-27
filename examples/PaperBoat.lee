@@ -1,0 +1,220 @@
+-- 紙船: a small 3D game on leegame.
+-- Run: lee run examples/PaperBoat.lee   (or: lee build -o build/PaperBoat examples/PaperBoat.lee && ./build/PaperBoat)
+--
+-- A paper boat on a pond at night. Row to the floating lanterns before your candle burns down: each one feeds it.
+-- Keep off the rocks. Up rows, left and right steer (or W, A and D).
+import Game
+import Std.Random
+
+open Game
+
+/-! ## The pond -/
+
+/-- A place on the water. -/
+structure Spot where
+  x : Float
+  z : Float
+
+/-- A ring on the water, which grows and goes away. -/
+structure Ripple where
+  at' : Spot
+  age : Float := 0.0
+
+structure Pond where
+  dice : Random.Pcg
+  boat : Spot := ⟨0.0, 0.0⟩
+  /-- Where the bow points: 0.0 is into the picture (-z), and more is to the left. -/
+  heading : Float := 0.0
+  /-- The camera's heading, which follows the boat's. -/
+  behind : Float := 0.0
+  speed : Float := 0.0
+  /-- What is left of the candle, in steps. -/
+  candle : Nat := 1800
+  found : Nat := 0
+  best : Nat := 0
+  steps : Nat := 0
+  /-- Steps until the boat can hit a rock again. -/
+  dazed : Nat := 0
+  lanterns : List Spot := []
+  rocks : List (Spot × Float) := []
+  pads : List (Spot × Float) := []
+  ripples : List Ripple := []
+
+/-- The candle at the start and at most. -/
+def whole : Nat := 1800
+
+/-- How far the pond goes from its middle. -/
+def shore : Float := 32.0
+
+def roll (g : Random.Pcg) (low high : Float) : Float × Random.Pcg :=
+  let (r, g) := g.float
+  (low + r * (high - low), g)
+
+/-- The way the bow points. -/
+def ahead (heading : Float) : Vec3 := (Turn.aroundY heading).apply ⟨0.0, 0.0, -1.0⟩
+
+def near (a b : Spot) (r : Float) : Bool := circlesTouch a.x a.z r b.x b.z 0.0
+
+/-- A spot at least `gap` from all of these, after at most so many tries. -/
+def newSpot : Nat → Float → List Spot → Random.Pcg → Spot × Random.Pcg
+  | tries, gap, others, g =>
+    let (angle, g) := roll g 0.0 (2.0 * Float.pi)
+    let (far, g) := roll g 0.02 1.0
+    let r := (shore - 3.0) * Float.sqrt far
+    let s : Spot := ⟨r * Float.cos angle, r * Float.sin angle⟩
+    match tries with
+    | 0 => (s, g)
+    | n + 1 => if others.any (near s · gap) then newSpot n gap others g else (s, g)
+
+/-- So many spots, each away from the others and from `others`. -/
+def spots : Nat → Float → List Spot → Random.Pcg → List Spot × Random.Pcg
+  | 0, _, _, g => ([], g)
+  | n + 1, gap, others, g =>
+    let (s, g) := newSpot 20 gap others g
+    let (rest, g) := spots n gap (s :: others) g
+    (s :: rest, g)
+
+/-- Each spot with a size. -/
+def sized (low high : Float) : List Spot → Random.Pcg → List (Spot × Float) × Random.Pcg
+  | [], g => ([], g)
+  | s :: ss, g =>
+    let (r, g) := roll g low high
+    let (rest, g) := sized low high ss g
+    ((s, r) :: rest, g)
+
+def newPond (g : Random.Pcg) (best : Nat) : Pond :=
+  let start : Spot := ⟨0.0, 0.0⟩
+  let (rocks, g) := spots 16 5.0 [start] g
+  let (lanterns, g) := spots 7 3.5 (start :: rocks) g
+  let (pads, g) := spots 40 2.5 rocks g
+  let (rocks, g) := sized 0.7 1.5 rocks g
+  let (pads, g) := sized 0.35 0.8 pads g
+  { dice := g, best := best, lanterns := lanterns, rocks := rocks, pads := pads }
+
+/-! ## One step -/
+
+def row (i : Input) (s : Pond) : Pond :=
+  let left := if i.heldAny ["ArrowLeft", "KeyA"] then 1.0 else 0.0
+  let right := if i.heldAny ["ArrowRight", "KeyD"] then 1.0 else 0.0
+  let pull := if i.heldAny ["ArrowUp", "KeyW"] then 0.0035 else 0.0
+  let speed := (s.speed + pull) * 0.975
+  let heading := s.heading + (left - right) * 0.028
+  let way := (ahead heading).scale speed
+  { s with heading := heading, speed := speed, behind := s.behind + (heading - s.behind) * 0.06,
+           boat := ⟨s.boat.x + way.x, s.boat.z + way.z⟩ }
+
+/-- Rocks and the shore push the boat back; a rock also costs candle. -/
+def bump (s : Pond) : Pond :=
+  let far := Float.sqrt (s.boat.x * s.boat.x + s.boat.z * s.boat.z)
+  let s := if Float.le far shore then s else
+    { s with boat := ⟨s.boat.x * shore / far, s.boat.z * shore / far⟩, speed := s.speed * 0.5 }
+  match s.rocks.find? (fun r => near s.boat r.1 (r.2 + 0.6)) with
+  | none => { s with dazed := s.dazed - 1 }
+  | some (rock, r) =>
+    let away := (Vec3.mk (s.boat.x - rock.x) 0.0 (s.boat.z - rock.z)).unit.scale (r + 0.65)
+    { s with boat := ⟨rock.x + away.x, rock.z + away.z⟩, speed := -0.5 * s.speed, dazed := 60,
+             candle := if s.dazed == 0 then s.candle - 180 else s.candle }
+
+/-- A lantern the boat reaches feeds the candle, and another one floats somewhere else. -/
+def gather (s : Pond) : Pond :=
+  let (left, got) := s.lanterns.partition (fun l => !near s.boat l 1.3)
+  if got.isEmpty then s else
+  let (new, dice) := spots got.length 3.5 (s.boat :: left ++ s.rocks.map (·.1)) s.dice
+  let found := s.found + got.length
+  { s with lanterns := left ++ new, dice := dice, found := found, best := Nat.max s.best found,
+           candle := Nat.min whole (s.candle + 300 * got.length),
+           ripples := got.map (fun l => { at' := l }) ++ s.ripples }
+
+def ripple (s : Pond) : Pond :=
+  let older := s.ripples.filterMap (fun r =>
+    if Float.lt r.age 1.0 then some { r with age := r.age + 0.012 } else none)
+  let new : List Ripple := if s.steps % 24 == 0 && Float.lt 0.03 s.speed then [{ at' := s.boat }] else []
+  { s with ripples := new ++ older }
+
+def step (i : Input) (s : Pond) : Pond :=
+  let s := { s with steps := s.steps + 1 }
+  if s.candle == 0 then
+    if i.pressedAny ["Space", "Enter"] then newPond s.dice s.best else ripple s
+  else
+    let s := ripple (gather (bump (row i s)))
+    -- The more lanterns, the faster it burns.
+    { s with candle := s.candle - 1 - (if s.steps % 60 < 2 * s.found then 1 else 0) }
+
+/-! ## The picture -/
+
+def night : Color := .rgb 14 20 44
+def paper : Color := .rgb 240 236 222
+def flame : Color := .rgb 255 190 100
+
+/-- How high the water is there and then. -/
+def swell (s : Pond) (p : Spot) : Float := 0.06 * Float.sin (s.steps.toFloat * 0.04 + p.x * 0.9 + p.z * 0.7)
+
+/-- From 0.0 to 1.0. -/
+def light (s : Pond) : Float := s.candle.toFloat / whole.toFloat
+
+def boat (s : Pond) : List Solid :=
+  let t := s.steps.toFloat
+  let turn := Turn.aroundY s.heading * Turn.aroundZ (0.06 * Float.sin (t * 0.05)) * Turn.aroundX (0.04 * Float.sin (t * 0.037))
+  let part (shape : Shape3) (pos : Vec3) (own : Turn) (color : Color) : Solid :=
+    { shape := shape, turn := turn * own, color := color
+      pos := turn.apply pos + ⟨s.boat.x, 0.12 + swell s s.boat, s.boat.z⟩ }
+  -- The sides lean out, and meet at the bow and the stern.
+  let side (x z lean toward : Float) : Solid :=
+    part (.box 0.05 0.42 1.0) ⟨x, 0.12, z⟩ (.aroundY toward * .aroundZ lean) paper
+  [side (-0.23) (-0.45) 0.35 (-0.45), side 0.23 (-0.45) (-0.35) 0.45,
+   side (-0.23) 0.45 0.35 0.45, side 0.23 0.45 (-0.35) (-0.45),
+   part (.box 0.24 0.05 0.9) ⟨0.0, 0.0, 0.0⟩ .none paper,
+   part (.pyramid 0.4 0.75 0.9) ⟨0.0, 0.4, 0.25⟩ .none paper,
+   part (.cylinder 0.06 0.24) ⟨0.0, 0.14, -0.5⟩ .none (.rgb 250 250 240)] ++
+  (if s.candle == 0 then [] else
+    [{ part (.cone 0.05 (0.1 + 0.12 * light s)) ⟨0.0, 0.34, -0.5⟩ .none flame with glow := 1.0 }])
+
+def lantern (s : Pond) (l : Spot) : List Solid :=
+  let y := swell s l
+  [{ shape := .cylinder 0.45 0.08, pos := ⟨l.x, y + 0.04, l.z⟩, color := .rgb 90 60 50 },
+   { shape := .cylinder 0.27 0.5, pos := ⟨l.x, y + 0.33, l.z⟩, color := .rgb 255 150 70, glow := 0.9 },
+   { shape := .ring 0.27 0.03, pos := ⟨l.x, y + 0.58, l.z⟩, color := .rgb 120 50 40 }]
+
+def rock (r : Spot × Float) : Solid :=
+  { shape := .oval (r.2 * 2.0) (r.2 * 1.5) (r.2 * 1.9), pos := ⟨r.1.x, 0.0, r.1.z⟩
+    turn := .aroundY (r.1.x * 5.0), color := .rgb 98 102 116, rough := 1.0 }
+
+def pad (s : Pond) (p : Spot × Float) : Solid :=
+  { shape := .cylinder p.2 0.03, pos := ⟨p.1.x, 0.03 + 0.3 * swell s p.1, p.1.z⟩, color := .rgb 50 110 70 }
+
+def Ripple.solid (r : Ripple) : Solid :=
+  { shape := .ring (0.4 + 2.2 * r.age) 0.02, pos := ⟨r.at'.x, 0.02, r.at'.z⟩
+    color := Color.fade (.rgb 170 200 255) (0.45 * (1.0 - r.age)), glow := 0.4 }
+
+def words (s : Pond) : List Draw :=
+  [.text 20.0 28.0 20.0 .left .white s!"水燈 {s.found}",
+   .text 780.0 28.0 16.0 .right (Color.white.fade 0.6) s!"最佳 {s.best}",
+   .rect 300.0 22.0 200.0 10.0 (Color.white.fade 0.15),
+   .rect 300.0 22.0 (200.0 * light s) 10.0 flame] ++
+  (if s.candle == 0 then
+    [.rect 0.0 0.0 800.0 600.0 (Color.black.fade 0.45),
+     .text 400.0 270.0 44.0 .center flame "蠟燭燒完了",
+     .text 400.0 325.0 20.0 .center .white s!"你收了 {s.found} 盞水燈。按空白鍵再划一次"]
+  else if s.steps < 360 then
+    [.text 400.0 560.0 18.0 .center (Color.white.fade 0.8) "上鍵划船，左右鍵轉彎，去找水燈，小心石頭"]
+  else [])
+
+def picture (s : Pond) : Scene :=
+  let here : Vec3 := ⟨s.boat.x, 0.0, s.boat.z⟩
+  let way := ahead s.behind
+  { camera := { pos := here - way.scale 7.5 + ⟨0.0, 4.2, 0.0⟩, target := here + way.scale 2.5 }
+    sky := night, fog := 60.0, shadows := 18.0
+    lights := [.ambient (.rgb 120 140 200) 0.35, .sun ⟨-0.6, -1.0, 0.5⟩ (.rgb 150 175 255) 0.35,
+      .lamp (here + (ahead s.heading).scale 0.5 + ⟨0.0, 1.1, 0.0⟩) flame (1.6 * light s) 9.0] ++
+      s.lanterns.map (fun l => .lamp ⟨l.x, 1.0, l.z⟩ (.rgb 255 150 70) 1.3 8.0)
+    solids := { shape := .floor 200.0 200.0, color := .rgb 28 62 88, rough := 0.35 } ::
+      s.rocks.map rock ++ s.pads.map (pad s) ++ s.lanterns.flatMap (lantern s) ++ boat s ++ s.ripples.map Ripple.solid
+    over := words s }
+
+def paperBoat : Game3D Pond where
+  title := "紙船"
+  init seed := newPond (Random.Pcg.seed seed) 0
+  update := step
+  draw := picture
+
+def main : IO Unit := paperBoat.run

@@ -12,15 +12,18 @@ namespace Game.Canvas
 
 /-! ## The picture as text -/
 
-/-- A number in hundredths. -/
-def number (x : Float) : String :=
-  let n := Float.round (x * 100.0)
+/-- A number as a whole number of parts, `parts` to one. -/
+def inParts (parts x : Float) : String :=
+  let n := Float.round (x * parts)
   if Float.lt n 0.0 then "-" ++ toString (-n).toNat else toString n.toNat
 
 def alignName : Align → String
   | .left => "left"
   | .center => "center"
   | .right => "right"
+
+/-- A number in hundredths. -/
+def number (x : Float) : String := inParts 100.0 x
 
 /-- A shape's lines, put before `rest`. -/
 def lines (d : Draw) (rest : List String) : List String :=
@@ -53,15 +56,12 @@ def frameIn (s : String) : Option FrameIn :=
 
 /-! ## The page -/
 
-def page (width height : Nat) : String :=
-  "<!doctype html><html><head><meta charset=\"utf-8\"><style>
-html,body{height:100%;margin:0;background:#000;overflow:hidden}
-body{display:flex;align-items:center;justify-content:center;color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
-</style></head><body><canvas id=\"game\"></canvas><script>
-" ++ GUI.leeCallScript ++ s!"
+/-- What both backends' pages share: the size, keys and the mouse, and `paint(words, i)`, which draws the shapes from word
+`i` on. `pen` is JavaScript for how to get the canvas' context. -/
+def script (width height : Nat) (pen : String) : String := GUI.leeCallScript ++ s!"
 const W = {width}, H = {height};
-" ++ "const canvas = document.getElementById('game'), pen = canvas.getContext('2d', { alpha: false });
-
+const canvas = document.getElementById('game'), pen = {pen};
+" ++ "
 const down = new Set();
 let events = [], mouse = [W * 5, H * 5];
 function key(code, on) {
@@ -108,10 +108,7 @@ function color(word) {
   }
   return css;
 }
-function paint(picture) {
-  fit();
-  const words = picture.split('\\n');
-  let i = 0;
+function paint(words, i) {
   const n = () => words[i++] / 100;
   while (i < words.length) {
     switch (words[i++]) {
@@ -138,7 +135,10 @@ function paint(picture) {
     }
   }
 }
+"
 
+/-- The page's loop: asks for each frame and gives the answer to `show(picture)`. -/
+def loop : String := "
 // For tests/fps.js: while `leegame.record` is an object, it gets the time between frames, and for each picture how long
 // Lee's answer took and how long it took to draw.
 window.leegame = { record: null };
@@ -154,28 +154,42 @@ async function frame(t) {
   events = [];
   const picture = await leeCall('frame', said);
   const got = performance.now();
-  paint(picture);
+  show(picture);
   record?.trips.push(got - asked);
   record?.paints.push(performance.now() - got);
   waiting = false;
 }
 leeCall('size');
 requestAnimationFrame(frame);
-</script></body></html>"
+"
+
+def page (width height : Nat) : String :=
+  "<!doctype html><html><head><meta charset=\"utf-8\"><style>
+html,body{height:100%;margin:0;background:#000;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center;color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+</style></head><body><canvas id=\"game\"></canvas><script>
+" ++ script width height "canvas.getContext('2d', { alpha: false })" ++ "
+const show = picture => { fit(); paint(picture.split('\\n'), 0); };
+" ++ loop ++ "</script></body></html>"
+
+/-- Opens a window with a page made of `script` and `loop`, and answers each frame. -/
+def serve (title page : String) (width height : Nat) (next : FrameIn → IO String) : IO Unit := do
+  let handler : String → String → IO String := fun cmd arg => do
+    match cmd with
+    | "frame" =>
+      match frameIn arg with
+      | some f => next f
+      | none => return ""
+    | "size" =>
+      GUI.setSize width height
+      return ""
+    | _ => return ""
+  GUI.run { title := title, html := page } handler
 
 end Game.Canvas
 
 /-- A leegui window with a canvas. -/
 def Game.canvas : Game.Backend where
-  run title width height next := do
-    let handler : String → String → IO String := fun cmd arg => do
-      match cmd with
-      | "frame" =>
-        match Game.Canvas.frameIn arg with
-        | some f => return Game.Canvas.encode (← next f)
-        | none => return ""
-      | "size" =>
-        GUI.setSize width height
-        return ""
-      | _ => return ""
-    GUI.run { title := title, html := Game.Canvas.page width height } handler
+  run title width height next :=
+    Game.Canvas.serve title (Game.Canvas.page width height) width height fun f => do
+      return Game.Canvas.encode (← next f)

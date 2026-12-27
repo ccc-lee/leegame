@@ -25,5 +25,8 @@ jobs:
       - run: sh tests/ui.sh
         working-directory: leegame
       - if: success() || failure()
-        run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; sh tests/fps.sh | tee "$GITHUB_STEP_SUMMARY"
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; system_profiler SPDisplaysDataType
+          sh tests/fps.sh | tee "$GITHUB_STEP_SUMMARY"
+          { echo; sh tests/fps.sh 3d; } | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: leegame

@@ -1,0 +1,56 @@
+-- How many solids can move and turn at 60 frames a second? LEEGAME_BENCH says how many (1000).
+-- Run: LEEGAME_BENCH=2000 lee run examples/Bench3D.lee   (tests/fps.sh 3d measures several)
+import Game
+import Std.Random
+
+open Game
+
+structure Thing where
+  pos : Vec3
+  way : Vec3
+  axis : Vec3
+  angle : Float
+  color : Color
+
+/-- A point in a box of this size around zero. -/
+def point (size : Vec3) (g : Random.Pcg) : Vec3 × Random.Pcg :=
+  let (x, g) := g.float
+  let (y, g) := g.float
+  let (z, g) := g.float
+  (⟨(x - 0.5) * size.x, (y - 0.5) * size.y, (z - 0.5) * size.z⟩, g)
+
+def room : Vec3 := ⟨30.0, 12.0, 30.0⟩
+
+def things : Nat → Random.Pcg → List Thing → List Thing
+  | 0, _, ts => ts
+  | n + 1, g, ts =>
+    let (pos, g) := point room g
+    let (way, g) := point ⟨0.2, 0.2, 0.2⟩ g
+    let (axis, g) := point ⟨1.0, 1.0, 1.0⟩ g
+    let (c, g) := g.below 16777216
+    things n g ({ pos := pos, way := way, axis := axis, angle := 0.0, color := .rgb (c / 65536) (c / 256) c } :: ts)
+
+def Thing.step (t : Thing) : Thing :=
+  let turned (x dx most : Float) : Float := if Float.lt (most / 2.0) (Float.abs (x + dx)) then -dx else dx
+  let way : Vec3 := ⟨turned t.pos.x t.way.x room.x, turned t.pos.y t.way.y room.y, turned t.pos.z t.way.z room.z⟩
+  { t with pos := t.pos + way, way := way, angle := t.angle + 0.03 }
+
+def Thing.solid (n : Nat) (t : Thing) : Solid :=
+  let shape := match n % 4 with
+    | 0 => Shape3.box 0.6 0.6 0.6
+    | 1 => Shape3.ball 0.35
+    | 2 => Shape3.cylinder 0.25 0.7
+    | _ => Shape3.pyramid 0.7 0.7 0.7
+  { shape := shape, pos := t.pos, turn := .around t.axis t.angle, color := t.color }
+
+def bench (count : Nat) : Game3D (List Thing) where
+  title := s!"leegame 3D: {count}"
+  init seed := things count (Random.Pcg.seed seed) []
+  update _ ts := ts.map Thing.step
+  draw ts :=
+    { camera := { pos := ⟨0.0, 12.0, 32.0⟩ }
+      solids := { shape := .floor 60.0 60.0, pos := ⟨0.0, -7.0, 0.0⟩, color := .rgb 120 130 140 } :: ts.mapIdx Thing.solid }
+
+def main : IO Unit := do
+  let count ← IO.getEnv "LEEGAME_BENCH"
+  (bench ((count.bind String.toNat?).getD 1000)).run

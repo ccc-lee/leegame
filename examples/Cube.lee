@@ -1,0 +1,23 @@
+-- A cube on a table. The space bar turns it the other way.
+-- Run: lee run examples/Cube.lee
+import Game
+open Game
+
+structure Cube where
+  angle : Float := 0.0
+  speed : Float := 0.02
+
+def cube : Game3D Cube where
+  title := "Cube"
+  init _ := {}
+  update input c :=
+    let speed := if input.pressed "Space" then -c.speed else c.speed
+    { angle := c.angle + speed, speed := speed }
+  draw c :=
+    { camera := { pos := ⟨0.0, 3.0, 6.0⟩, target := ⟨0.0, 0.8, 0.0⟩ }
+      solids := [
+        { shape := .box 5.0 0.2 5.0, pos := ⟨0.0, -0.1, 0.0⟩, color := .rgb 150 110 80 },
+        { shape := .box 1.5 1.5 1.5, pos := ⟨0.0, 0.75, 0.0⟩, turn := .aroundY c.angle, color := .rgb 255 120 80 }]
+      over := [.text 400.0 560.0 18.0 .center .white "Space: the other way"] }
+
+def main : IO Unit := cube.run

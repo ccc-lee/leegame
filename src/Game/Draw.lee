@@ -1,0 +1,45 @@
+/-! # What a game draws
+
+Shapes are data. A `Backend` (`Game.Loop`) puts them on the screen, in order: later ones cover earlier ones.
+Coordinates are the game's own, from the top left corner; y grows downwards. -/
+
+namespace Game
+
+/-- A colour, as `0xRRGGBBAA`. -/
+structure Color where
+  rgba : Nat
+  deriving BEq, Repr
+
+namespace Color
+
+/-- Red, green and blue from 0 to 255. -/
+def rgb (r g b : Nat) : Color := ⟨((r % 256 * 256 + g % 256) * 256 + b % 256) * 256 + 255⟩
+
+/-- The same colour, from 0.0 (not there) to 1.0 (solid). -/
+def fade (c : Color) (alpha : Float) : Color :=
+  ⟨c.rgba / 256 * 256 + (Float.round (Float.max 0.0 (Float.min 1.0 alpha) * 255.0)).toNat⟩
+
+def black : Color := rgb 0 0 0
+def white : Color := rgb 255 255 255
+
+end Color
+
+/-- Which part of a text is at its `x`. -/
+inductive Align where
+  | left
+  | center
+  | right
+  deriving BEq, Repr
+
+inductive Draw where
+  /-- Fills the whole picture. -/
+  | clear (c : Color)
+  /-- `x`, `y` is the top left corner. -/
+  | rect (x y w h : Float) (c : Color)
+  /-- `x`, `y` is the centre. -/
+  | circle (x y r : Float) (c : Color)
+  | line (x1 y1 x2 y2 width : Float) (c : Color)
+  /-- One line of text; `y` is its middle. -/
+  | text (x y size : Float) (align : Align) (c : Color) (s : String)
+
+end Game

@@ -1,0 +1,329 @@
+import Game.Canvas
+import Game.Loop3D
+
+/-! # The first 3D backend: three.js in a leegui window
+
+One question and one answer for a frame, as in `Game.Canvas`. The answer is one word per line: the camera, sky and
+lights, then the solids, then `over` and the flat shapes as `Game.Canvas` writes them. Shape, size, surface and colour are
+only written when they differ from the solid before. The page keeps the models and materials, and draws all solids of one
+shape and surface in one go (an `InstancedMesh`), so a thousand boxes cost little more than one.
+
+`three/three.c` is three.js as one C string; `three/build.sh` makes it. -/
+
+namespace Game.Three
+
+@[extern_c "leegame_three"]
+opaque library : IO String
+
+/-! ## The scene as text -/
+
+/-- Lengths and most other numbers are in thousandths. -/
+def number (x : Float) : String := Canvas.inParts 1000.0 x
+
+def vec (v : Vec3) (rest : List String) : List String := number v.x :: number v.y :: number v.z :: rest
+
+/-- The model, and how large it is along x, y and z. The models are one unit wide, high and deep; a ring's thickness
+does not grow with it, so it is part of the model. -/
+def model : Shape3 → String × Vec3
+  | .box w h d => ("box", ⟨w, h, d⟩)
+  | .ball r => ("ball", ⟨2.0 * r, 2.0 * r, 2.0 * r⟩)
+  | .oval w h d => ("ball", ⟨w, h, d⟩)
+  | .cylinder r h => ("cylinder", ⟨2.0 * r, h, 2.0 * r⟩)
+  | .cone r h => ("cone", ⟨2.0 * r, h, 2.0 * r⟩)
+  | .pyramid w h d => ("pyramid", ⟨w, h, d⟩)
+  | .ring r tube => ("ring " ++ number (tube / r), ⟨r, r, r⟩)
+  | .floor w d => ("floor", ⟨w, 1.0, d⟩)
+
+def light (l : Light) (rest : List String) : List String :=
+  match l with
+  | .ambient c p => "ambient" :: toString c.rgba :: number p :: rest
+  | .sun d c p => "sun" :: vec d (toString c.rgba :: number p :: rest)
+  | .lamp at' c p r => "lamp" :: vec at' (toString c.rgba :: number p :: number r :: rest)
+
+/-- What the solid before was made of. -/
+structure Last where
+  model : String := ""
+  size : Vec3 := {}
+  color : Nat := 0
+  rough : Float := -1.0
+  metal : Float := -1.0
+  glow : Float := -1.0
+
+/-- A solid's words in front of `rest`, which is written after it. -/
+def solids : List Solid → Last → List String → List String
+  | [], _, rest => rest
+  | s :: ss, last, rest =>
+    let (name, size) := model s.shape
+    let now : Last := { model := name, size := size, color := s.color.rgba, rough := s.rough, metal := s.metal, glow := s.glow }
+    let rest := solids ss now rest
+    let t := s.turn
+    let rest :=
+      if t.x == 0.0 && t.y == 0.0 && t.z == 0.0 then "at" :: vec s.pos rest
+      else
+        let part := Canvas.inParts 10000.0
+        "turned" :: vec s.pos (part t.x :: part t.y :: part t.z :: part t.w :: rest)
+    let rest := if size == last.size then rest else "size" :: vec size rest
+    let rest := if now.color == last.color then rest else "color" :: toString now.color :: rest
+    let rest :=
+      if now.rough == last.rough && now.metal == last.metal && now.glow == last.glow then rest
+      else "surface" :: number s.rough :: number s.metal :: number s.glow :: rest
+    if name == last.model then rest else "model" :: name :: rest
+
+def encode (s : Scene) : String :=
+  let c := s.camera
+  "\n".intercalate
+    ("camera" :: vec c.pos (vec c.target (number c.view ::
+      "sky" :: toString s.sky.rgba :: number s.fog :: "shadows" :: number s.shadows ::
+      s.lights.foldr light (solids s.solids {} ("over" :: s.over.foldr Canvas.lines [])))))
+
+/-! ## The page -/
+
+/-- How the page draws a scene: `show(picture)`. -/
+def script : String := "
+let view;
+try { view = new THREE.WebGLRenderer({ canvas: document.getElementById('space'), antialias: true }); }
+catch (e) { document.body.textContent = '3D needs WebGL 2. ' + e.message; throw e; }
+view.shadowMap.enabled = true;
+view.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 2000);
+scene.background = new THREE.Color();
+const fog = new THREE.Fog(0, 1, 2);
+const ambient = new THREE.AmbientLight();
+scene.add(ambient);
+const hues = new Map();
+function hue(word) {
+  let c = hues.get(word);
+  if (!c) {
+    if (hues.size > 4096) hues.clear();
+    hues.set(word, c = new THREE.Color().setHex(Math.floor(word / 256)));
+    c.alpha = word % 256 / 255;
+  }
+  return c;
+}
+
+// Models, one unit wide, high and deep.
+const models = new Map();
+function model(name) {
+  let m = models.get(name);
+  if (!m) {
+    switch (name.split(' ')[0]) {
+      case 'box': m = new THREE.BoxGeometry(); break;
+      case 'ball': m = new THREE.SphereGeometry(0.5, 32, 20); break;
+      case 'cylinder': m = new THREE.CylinderGeometry(0.5, 0.5, 1, 32); break;
+      case 'cone': m = new THREE.ConeGeometry(0.5, 1, 32); break;
+      case 'pyramid': m = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4).toNonIndexed(); m.computeVertexNormals(); break;
+      case 'ring': m = new THREE.TorusGeometry(1, name.split(' ')[1] / 1000, 12, 48).rotateX(Math.PI / 2); break;
+      case 'floor': m = new THREE.PlaneGeometry().rotateX(-Math.PI / 2); break;
+    }
+    models.set(name, m);
+  }
+  return m;
+}
+
+// All solids of one model and surface. Glow and how solid the colour is are each solid's own: `more`.
+const groups = new Map();
+class Group {
+  constructor(name, rough, metal, clear, shadow) {
+    this.name = name; this.clear = clear; this.shadow = shadow; this.unused = 0; this.waiting = [];
+    this.material = new THREE.MeshStandardMaterial({ roughness: rough, metalness: metal, emissive: 0xffffff,
+      transparent: clear, depthWrite: !clear });
+    this.material.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute vec2 more;\\nvarying vec2 vMore;\\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\\nvMore = more;');
+      shader.fragmentShader = 'varying vec2 vMore;\\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>',
+        'totalEmissiveRadiance = diffuseColor.rgb * vMore.x;\\ndiffuseColor.a *= vMore.y;');
+    };
+    this.room(16);
+  }
+  room(size) {
+    const old = this.mesh, shape = model(this.name).clone();
+    this.more = new THREE.InstancedBufferAttribute(new Float32Array(size * 2), 2);
+    shape.setAttribute('more', this.more);
+    this.mesh = new THREE.InstancedMesh(shape, this.material, size);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(size * 3), 3);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.shadow; this.mesh.receiveShadow = true;
+    if (old) {
+      this.mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+      this.mesh.instanceColor.array.set(old.instanceColor.array);
+      this.more.array.set(old.geometry.attributes.more.array);
+      this.mesh.count = old.count;
+      this.drop(old);
+    }
+    this.size = size;
+    scene.add(this.mesh);
+  }
+  drop(mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.dispose(); }
+  add(matrix, color, glow) {
+    if (this.clear) this.waiting.push([matrix.clone(), color, glow]); else this.put(matrix, color, glow);
+  }
+  put(matrix, color, glow) {
+    if (this.mesh.count === this.size) this.room(this.size * 2);
+    const i = this.mesh.count++;
+    matrix.toArray(this.mesh.instanceMatrix.array, i * 16);
+    color.toArray(this.mesh.instanceColor.array, i * 3);
+    this.more.array[i * 2] = glow; this.more.array[i * 2 + 1] = color.alpha;
+  }
+  // The picture has no more of these.
+  done() {
+    if (this.clear && this.waiting.length) {
+      // What one sees through is drawn from far to near.
+      const eye = camera.position, far = m => { const e = m.elements; return Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z); };
+      for (const w of this.waiting) w.push(far(w[0]));
+      this.waiting.sort((a, b) => b[3] - a[3]);
+      for (const w of this.waiting) this.put(w[0], w[1], w[2]);
+      this.waiting.length = 0;
+    }
+    const n = this.mesh.count;
+    this.mesh.visible = n > 0;
+    this.unused = n ? 0 : this.unused + 1;
+    for (const [part, width] of [[this.mesh.instanceMatrix, 16], [this.mesh.instanceColor, 3], [this.more, 2]]) {
+      part.clearUpdateRanges(); part.addUpdateRange(0, n * width); part.needsUpdate = n > 0;
+    }
+  }
+}
+function group(name, rough, metal, clear, shadow) {
+  const key = [name, rough, metal, clear, shadow].join();
+  let g = groups.get(key);
+  if (!g) groups.set(key, g = new Group(name, rough, metal, clear, shadow));
+  return g;
+}
+
+// Lights are made once and then moved, because three.js makes its shaders again when their number changes.
+const suns = [], lamps = [], MOST_LAMPS = 16;
+function light(all, i, make) {
+  if (!all[i]) { scene.add(all[i] = make()); if (all[i].target) scene.add(all[i].target); }
+  return all[i];
+}
+const axes = new THREE.Matrix4(), back = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(1, 0, 0);
+function shine(target, reach, sunWords, lampWords) {
+  sunWords.forEach((s, i) => {
+    const sun = light(suns, i, () => new THREE.DirectionalLight());
+    sun.color.copy(s.color); sun.intensity = s.power * Math.PI;
+    if (s.dir.lengthSq() === 0) s.dir.y = -1;
+    s.dir.normalize();
+    const shadow = sun.shadow, middle = target.clone();
+    sun.castShadow = i === 0 && reach > 0;
+    if (sun.castShadow) {
+      if (shadow.camera.right !== reach) {
+        shadow.mapSize.set(2048, 2048);
+        Object.assign(shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0, far: reach * 6 });
+        shadow.camera.updateProjectionMatrix();
+        shadow.normalBias = reach / 1024 * 1.5;
+      }
+      // The shadows move in whole dots, or their edges flicker while the camera moves.
+      const dot = reach / 1024;
+      axes.lookAt(new THREE.Vector3(), s.dir, Math.abs(s.dir.y) > 0.999 ? side : up);
+      middle.applyMatrix4(back.copy(axes).invert());
+      middle.x = Math.round(middle.x / dot) * dot; middle.y = Math.round(middle.y / dot) * dot;
+      middle.applyMatrix4(axes);
+    }
+    sun.target.position.copy(middle);
+    sun.position.copy(middle).addScaledVector(s.dir, -Math.max(1, reach) * 3);
+  });
+  for (let i = sunWords.length; i < suns.length; i++) { suns[i].intensity = 0; suns[i].castShadow = false; }
+  if (lampWords.length > MOST_LAMPS)
+    lampWords.sort((a, b) => a.pos.distanceToSquared(target) - b.pos.distanceToSquared(target)).length = MOST_LAMPS;
+  lampWords.forEach((l, i) => {
+    const lamp = light(lamps, i, () => new THREE.PointLight());
+    lamp.color.copy(l.color); lamp.intensity = l.power * Math.PI; lamp.distance = l.reach; lamp.position.copy(l.pos);
+  });
+  for (let i = lampWords.length; i < lamps.length; i++) lamps[i].intensity = 0;
+}
+
+// The colour of a dot of the picture, right after it was drawn; `x` and `y` go from 0 to 1.
+function dot(x, y) {
+  const gl = view.getContext(), rgba = new Uint8Array(4);
+  gl.readPixels(Math.floor(x * canvas.width), Math.floor((1 - y) * canvas.height), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+  return [...rgba];
+}
+
+let wide = 0;
+function show(picture) {
+  fit();
+  if (wide !== canvas.width) {
+    wide = canvas.width;
+    view.setSize(canvas.width, canvas.height, false);
+    Object.assign(view.domElement.style, { width: canvas.style.width, height: canvas.style.height });
+  }
+  const words = picture.split('\\n');
+  let i = 0;
+  const n = () => words[i++] / 1000, part = () => words[i++] / 10000, v = to => to.set(n(), n(), n());
+  const pos = new THREE.Vector3(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), matrix = new THREE.Matrix4();
+  const target = new THREE.Vector3(), sunWords = [], lampWords = [];
+  let shadows = 0, name = '', rough = 1, metal = 0, glow = 0, color = null, into = null;
+  ambient.intensity = 0;
+  for (const g of groups.values()) g.mesh.count = 0;
+  const solid = () => {
+    into ??= group(name, rough, metal, color.alpha < 1, color.alpha === 1 && glow === 0);
+    into.add(matrix.compose(pos, turn, size), color, glow);
+  };
+  reading: while (i < words.length) {
+    switch (words[i++]) {
+      case 'at': v(pos); turn.identity(); solid(); break;
+      case 'turned': v(pos); turn.set(part(), part(), part(), part()).normalize(); solid(); break;
+      case 'size': v(size); break;
+      case 'color': color = hue(words[i++]); into = null; break;
+      case 'surface': rough = n(); metal = n(); glow = n(); into = null; break;
+      case 'model': name = words[i++]; into = null; break;
+      case 'camera': {
+        v(camera.position); camera.lookAt(v(target));
+        const angle = n();
+        if (camera.fov !== angle) { camera.fov = angle; camera.updateProjectionMatrix(); }
+        break;
+      }
+      case 'sky': {
+        const c = hue(words[i++]), far = n();
+        scene.background.copy(c); fog.color.copy(c); fog.near = far / 3; fog.far = far;
+        scene.fog = far > 0 ? fog : null;
+        break;
+      }
+      case 'shadows': shadows = n(); break;
+      case 'ambient': ambient.color.copy(hue(words[i++])); ambient.intensity = n() * Math.PI; break;
+      case 'sun': sunWords.push({ dir: v(new THREE.Vector3()), color: hue(words[i++]), power: n() }); break;
+      case 'lamp': lampWords.push({ pos: v(new THREE.Vector3()), color: hue(words[i++]), power: n(), reach: n() }); break;
+      case 'over': break reading;
+    }
+  }
+  shine(target, shadows, sunWords, lampWords);
+  for (const [key, g] of groups) {
+    g.done();
+    if (g.unused > 600) { g.drop(g.mesh); g.material.dispose(); groups.delete(key); }
+  }
+  view.render(scene, camera);
+  // While it is measured, wait until the picture is really there: reading a dot of it does that.
+  if (leegame.record) dot(0.5, 0.5);
+  pen.clearRect(0, 0, W, H);
+  paint(words, i);
+}
+"
+
+/-- For the tests: what draws, how often it is called for a picture, and the colour at a point of the scene. -/
+def hooks : String := "
+leegame.gpu = () => {
+  const gl = view.getContext(), more = gl.getExtension('WEBGL_debug_renderer_info');
+  return gl.getParameter(gl.VERSION) + ', ' + gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+};
+leegame.calls = () => view.info.render.calls;
+leegame.dot = (x, y) => { view.render(scene, camera); return dot(x, y).slice(0, 3); };
+leegame.seen = (x, y, z) => { const p = new THREE.Vector3(x, y, z).project(camera); return leegame.dot((p.x + 1) / 2, (1 - p.y) / 2); };
+"
+
+def page (library : String) (width height : Nat) : String :=
+  "<!doctype html><html><head><meta charset=\"utf-8\"><style>
+html,body{height:100%;margin:0;background:#000;overflow:hidden}
+body{display:grid;place-items:center;color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+canvas{grid-area:1/1}
+</style></head><body><canvas id=\"space\"></canvas><canvas id=\"game\"></canvas><script>
+" ++ library ++ "</script><script>
+" ++ Canvas.script width height "canvas.getContext('2d')" ++ script ++ Canvas.loop ++ hooks ++ "</script></body></html>"
+
+end Game.Three
+
+/-- A leegui window in which three.js draws. -/
+def Game.three : Game.Backend3D where
+  run title width height next := do
+    let library ← Game.Three.library
+    Game.Canvas.serve title (Game.Three.page library width height) width height fun f => do
+      return Game.Three.encode (← next f)

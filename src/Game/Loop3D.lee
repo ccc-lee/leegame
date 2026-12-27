@@ -1,0 +1,49 @@
+import Game.Loop
+import Game.Space
+
+/-! # 3D games
+
+A 3D game is a `Game` that draws a `Scene`. The loop, time and input are the same. -/
+
+/-- A game in 3D whose state is a `σ`. -/
+structure Game3D (σ : Type) where
+  title : String
+  /-- The size of the picture in the coordinates of the mouse and of `Scene.over`. The window scales it. -/
+  width : Nat := 800
+  height : Nat := 600
+  /-- The state at the start, from a random seed. -/
+  init : Nat → σ
+  /-- One step of 1/60 s. -/
+  update : Game.Input → σ → σ
+  draw : σ → Game.Scene
+
+namespace Game
+
+/-- As `Backend`, for scenes. -/
+structure Backend3D where
+  run : String → Nat → Nat → (FrameIn → IO Scene) → IO Unit
+
+end Game
+
+namespace Game3D
+variable {σ : Type}
+
+/-- The game without its picture, for `Game.Loop`: tests play it with this. -/
+def rules (g : Game3D σ) : Game σ where
+  title := g.title
+  width := g.width
+  height := g.height
+  init := g.init
+  update := g.update
+  draw _ := []
+
+/-- Plays the game on a backend, from a seed. -/
+def runOn (g : Game3D σ) (b : Game.Backend3D) (seed : Nat) : IO Unit := do
+  let loop ← IO.mkRef (Game.Loop.start g.rules seed)
+  b.run g.title g.width g.height fun f => do
+    let l ← loop.get
+    let l := l.frame g.rules f
+    loop.set l
+    return g.draw l.state
+
+end Game3D

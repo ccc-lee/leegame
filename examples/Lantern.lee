@@ -1,0 +1,207 @@
+-- 提燈：a small game on leegame.
+-- Run: lee run examples/Lantern.lee   (or: lee build -o build/Lantern examples/Lantern.lee && ./build/Lantern)
+--
+-- You carry a lantern through the night. Its light fades; fireflies feed it, raindrops put it out.
+-- Move with the mouse, the arrow keys or WASD.
+import Game
+import Std.Random
+
+open Game
+
+/-! ## The night -/
+
+structure Fly where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  /-- Where it is in its blinking. -/
+  phase : Float
+
+structure Drop where
+  x : Float
+  y : Float
+  speed : Float
+
+structure Night where
+  dice : Random.Pcg
+  x : Float := 400.0
+  y : Float := 300.0
+  /-- Where the mouse last asked to go; the keys take over until it moves again. -/
+  goal : Option (Float × Float) := none
+  mouse : Float × Float := (400.0, 300.0)
+  /-- From 1.0 down to 0.0, when the night is over. -/
+  light : Float := 1.0
+  caught : Nat := 0
+  best : Nat := 0
+  steps : Nat := 0
+  flies : List Fly := []
+  rain : List Drop := []
+  over : Bool := false
+
+def W : Float := 800.0
+def H : Float := 600.0
+
+/-- A number between two others. -/
+def roll (g : Random.Pcg) (low high : Float) : Float × Random.Pcg :=
+  let (r, g) := g.float
+  (low + r * (high - low), g)
+
+def newFly (g : Random.Pcg) : Fly × Random.Pcg :=
+  let (x, g) := roll g 30.0 (W - 30.0)
+  let (y, g) := roll g 60.0 (H - 30.0)
+  let (dx, g) := roll g (-1.2) 1.2
+  let (dy, g) := roll g (-0.8) 0.8
+  let (phase, g) := roll g 0.0 6.28
+  ({ x := x, y := y, dx := dx, dy := dy, phase := phase }, g)
+
+/-- A drop above the picture. -/
+def newDrop (g : Random.Pcg) : Drop × Random.Pcg :=
+  let (x, g) := roll g 0.0 W
+  let (up, g) := roll g 20.0 H
+  let (speed, g) := roll g 3.0 6.0
+  ({ x := x, y := -up, speed := speed }, g)
+
+def many {α : Type} (new : Random.Pcg → α × Random.Pcg) : Nat → Random.Pcg → List α × Random.Pcg
+  | 0, g => ([], g)
+  | n + 1, g =>
+    let (a, g) := new g
+    let (rest, g) := many new n g
+    (a :: rest, g)
+
+def newNight (g : Random.Pcg) (best : Nat) (mouse : Float × Float) : Night :=
+  let (flies, g) := many newFly 4 g
+  let (rain, g) := many newDrop 8 g
+  { dice := g, best := best, mouse := mouse, flies := flies, rain := rain }
+
+/-! ## One step -/
+
+/-- The way the keys point: -1, 0 or 1. -/
+def axis (i : Input) (less more : List String) : Float :=
+  (if i.heldAny more then 1.0 else 0.0) - (if i.heldAny less then 1.0 else 0.0)
+
+def walk (i : Input) (s : Night) : Night :=
+  let dx := axis i ["ArrowLeft", "KeyA"] ["ArrowRight", "KeyD"]
+  let dy := axis i ["ArrowUp", "KeyW"] ["ArrowDown", "KeyS"]
+  let now := (i.mouseX, i.mouseY)
+  let moved := !(now.1 == s.mouse.1 && now.2 == s.mouse.2)
+  let goal := if !(dx == 0.0 && dy == 0.0) then none else if moved then some now else s.goal
+  -- No faster on the diagonal, and no further than the goal.
+  let (wx, wy, most) := match goal with
+    | some (gx, gy) => (gx - s.x, gy - s.y, Float.sqrt ((gx - s.x) * (gx - s.x) + (gy - s.y) * (gy - s.y)))
+    | none => (dx, dy, 5.0)
+  let far := Float.sqrt (wx * wx + wy * wy)
+  let k := if Float.lt far 0.001 then 0.0 else Float.min 5.0 most / far
+  { s with goal := goal, mouse := now,
+           x := clamp 15.0 (W - 15.0) (s.x + wx * k), y := clamp 15.0 (H - 15.0) (s.y + wy * k) }
+
+def Fly.step (f : Fly) : Fly :=
+  let phase := f.phase + 0.05
+  let x := f.x + f.dx + 0.6 * Float.cos phase
+  let y := f.y + f.dy + 0.6 * Float.sin (phase * 0.7)
+  { f with phase := phase, x := clamp 20.0 (W - 20.0) x, y := clamp 50.0 (H - 20.0) y,
+           dx := if Float.lt x 20.0 || Float.lt (W - 20.0) x then -f.dx else f.dx,
+           dy := if Float.lt y 50.0 || Float.lt (H - 20.0) y then -f.dy else f.dy }
+
+/-- The fireflies fly on; a caught one feeds the light and another comes. -/
+def flies (s : Night) : Night :=
+  let (fs, s) := s.flies.foldr (fun f (acc : List Fly × Night) =>
+    let (fs, s) := acc
+    let f := f.step
+    if circlesTouch s.x s.y 16.0 f.x f.y 8.0 then
+      let (f, dice) := newFly s.dice
+      (f :: fs, { s with dice := dice, caught := s.caught + 1, light := Float.min 1.0 (s.light + 0.1) })
+    else (f :: fs, s)) ([], s)
+  { s with flies := fs }
+
+/-- The rain falls; a drop that hits the lantern or the ground starts again above. -/
+def rain (s : Night) : Night :=
+  let (ds, s) := s.rain.foldr (fun d (acc : List Drop × Night) =>
+    let (ds, s) := acc
+    let d := { d with y := d.y + d.speed }
+    let hit := circleTouchesRect s.x s.y 13.0 (d.x - 1.0) (d.y - 14.0) 2.0 14.0
+    if hit || Float.lt (H + 14.0) d.y then
+      let (d, dice) := newDrop s.dice
+      (d :: ds, { s with dice := dice, light := if hit then s.light - 0.15 else s.light })
+    else (d :: ds, s)) ([], s)
+  -- Every four seconds one drop more, up to sixty.
+  if s.steps % 240 == 239 && ds.length < 60 then
+    let (d, dice) := newDrop s.dice
+    { s with rain := d :: ds, dice := dice }
+  else { s with rain := ds }
+
+def step (i : Input) (s : Night) : Night :=
+  if s.over then
+    if i.pressedAny ["Space", "Enter", "Mouse0"] then newNight s.dice s.best (i.mouseX, i.mouseY) else s
+  else
+    let s := rain (flies (walk i s))
+    -- The night takes more and more.
+    let fades := 0.001 + s.steps.toFloat * 0.0000004
+    let s := { s with steps := s.steps + 1, light := s.light - fades, best := Nat.max s.best s.caught }
+    if Float.le s.light 0.0 then { s with light := 0.0, over := true } else s
+
+/-! ## The picture -/
+
+def warm : Color := .rgb 255 196 92
+def glow : Color := .rgb 190 255 120
+
+def stars : List Draw :=
+  (List.range 70).map (fun n =>
+    let x := (n * 197 + 31) % 800
+    let y := (n * n * 61 + n * 17) % 600
+    .circle x.toFloat y.toFloat (if n % 5 == 0 then 1.6 else 0.9) (Color.fade (.rgb 170 180 220) 0.35))
+
+/-- How far the lantern shines. -/
+def reach (s : Night) : Float := 70.0 + 230.0 * s.light
+
+/-- How well a place is lit, from 0.0 to 1.0. -/
+def lit (s : Night) (x y : Float) : Float :=
+  let dx := x - s.x
+  let dy := y - s.y
+  clamp 0.0 1.0 (1.2 - Float.sqrt (dx * dx + dy * dy) / reach s)
+
+def halo (s : Night) : List Draw :=
+  if s.over then [] else
+  (List.range 24).map (fun n => .circle s.x s.y (reach s * (n + 1).toFloat / 24.0) (warm.fade 0.02))
+
+def lantern (s : Night) : List Draw :=
+  let body := if s.over then Color.rgb 70 70 80 else warm.fade (0.45 + 0.55 * s.light)
+  let iron := Color.rgb 120 100 80
+  [.line (s.x - 6.0) (s.y - 12.0) s.x (s.y - 20.0) 2.0 iron,
+   .line (s.x + 6.0) (s.y - 12.0) s.x (s.y - 20.0) 2.0 iron,
+   .rect (s.x - 9.0) (s.y - 12.0) 18.0 24.0 iron,
+   .rect (s.x - 6.0) (s.y - 9.0) 12.0 18.0 body]
+
+def Fly.draw (f : Fly) : List Draw :=
+  let bright := 0.55 + 0.45 * Float.sin (f.phase * 1.7)
+  [.circle f.x f.y 14.0 (glow.fade (0.16 * bright)),
+   .circle f.x f.y 8.0 (glow.fade (0.25 * bright)),
+   .circle f.x f.y 3.0 (glow.fade (0.35 + 0.65 * bright))]
+
+def Drop.draw (s : Night) (d : Drop) : Draw :=
+  .line d.x (d.y - 14.0) d.x d.y 2.0 (Color.fade (.rgb 130 180 255) (0.25 + 0.75 * lit s d.x d.y))
+
+def words (s : Night) : List Draw :=
+  [.text 20.0 26.0 20.0 .left .white s!"螢火蟲 {s.caught}",
+   .text (W - 20.0) 26.0 16.0 .right (Color.white.fade 0.6) s!"最佳 {s.best}",
+   .rect 300.0 20.0 200.0 10.0 (Color.white.fade 0.15),
+   .rect 300.0 20.0 (200.0 * s.light) 10.0 warm] ++
+  (if s.over then
+    [.rect 0.0 0.0 W H (Color.black.fade 0.45),
+     .text (W / 2.0) 270.0 44.0 .center warm "燈滅了",
+     .text (W / 2.0) 325.0 20.0 .center .white s!"你收集了 {s.caught} 隻螢火蟲。按空白鍵或滑鼠再來一次"]
+  else if s.steps < 300 then
+    [.text (W / 2.0) 560.0 18.0 .center (Color.white.fade 0.7) "用滑鼠或方向鍵移動，收集螢火蟲，躲開雨滴"]
+  else [])
+
+def picture (s : Night) : List Draw :=
+  [.clear (.rgb 12 16 34)] ++ stars ++ halo s ++ s.rain.map (Drop.draw s) ++ s.flies.flatMap Fly.draw ++
+    lantern s ++ words s
+
+def lanternGame : Game Night where
+  title := "提燈"
+  init seed := newNight (Random.Pcg.seed seed) 0 (400.0, 300.0)
+  update := step
+  draw := picture
+
+def main : IO Unit := lanternGame.run

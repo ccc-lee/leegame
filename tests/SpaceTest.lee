@@ -1,0 +1,59 @@
+-- expect: camera 0 5000 10000 0 0 0 50000 sky 255 0 shadows 0 ambient 4294967295 500 lamp 1000 0 -2500 4278190335 2000 8000
+-- expect: model box surface 800 0 0 color 4294967295 size 1000 2000 3000 at 0 0 0
+-- expect: size 1000 1000 1000 at 1000 0 0
+-- expect: at 2000 0 0
+-- expect: model ball color 4278190335 turned 0 0 0 0 7071 0 7071
+-- expect: model ring 100 surface 800 0 1000 color 4278190208 size 2000 2000 2000 at 0 0 0
+-- expect: over circle 100 200 300 4294967295
+-- expect: turned: z to 1 0 0, x to 0 1 0, y to 0 0 1
+-- expect: first the right one: 0 0 -1, 0 1 0
+-- expect: vectors: length 5, cross 0 0 1, unit 0 0 0, half way 1 2 3
+-- expect: played: 60 steps, 1 presses
+import Game
+
+open Game
+
+def words (s : String) : String := s.replace "\n" " "
+
+/-- In whole numbers. -/
+def show' (v : Vec3) : String :=
+  let n (x : Float) := Canvas.inParts 1.0 x
+  s!"{n v.x} {n v.y} {n v.z}"
+
+structure Count where
+  steps : Nat := 0
+  presses : Nat := 0
+
+def counter : Game3D Count where
+  title := "counter"
+  init _ := {}
+  update i s := { steps := s.steps + 1, presses := if i.pressed "Space" then s.presses + 1 else s.presses }
+  draw _ := {}
+
+def main : IO Unit := do
+  let red := Color.rgb 255 0 0
+  let quarter := Float.pi / 2.0
+  let scene : Scene :=
+    { sky := .black, shadows := 0.0, lights := [.ambient .white 0.5, .lamp ⟨1.0, 0.0, -2.5⟩ red 2.0 8.0]
+      solids := [
+        { shape := .box 1.0 2.0 3.0 },
+        { shape := .box 1.0 1.0 1.0, pos := ⟨1.0, 0.0, 0.0⟩ },
+        { shape := .box 1.0 1.0 1.0, pos := ⟨2.0, 0.0, 0.0⟩ },
+        { shape := .ball 0.5, turn := .aroundY quarter, color := red },
+        { shape := .ring 2.0 0.2, color := red.fade 0.5, glow := 1.0 }]
+      over := [.circle 1.0 2.0 3.0 .white] }
+  let text := words (Three.encode scene)
+  -- One line for the start, and one for each solid.
+  let text := text.replace " model" "\nmodel" |>.replace " size 1000 1000" "\nsize 1000 1000" |>.replace " at 2000" "\nat 2000" |>.replace " over" "\nover"
+  IO.println text
+  let x : Vec3 := ⟨1.0, 0.0, 0.0⟩
+  let y : Vec3 := ⟨0.0, 1.0, 0.0⟩
+  let z : Vec3 := ⟨0.0, 0.0, 1.0⟩
+  IO.println s!"turned: z to {show' ((Turn.aroundY quarter).apply z)}, x to {show' ((Turn.aroundZ quarter).apply x)}, y to {show' ((Turn.aroundX quarter).apply y)}"
+  let both := Turn.aroundY quarter * Turn.aroundZ quarter
+  IO.println s!"first the right one: {show' ((Turn.aroundY quarter).apply x)}, {show' (both.apply x)}"
+  IO.println s!"vectors: length {Canvas.inParts 1.0 (Vec3.length ⟨0.0, 3.0, 4.0⟩)}, cross {show' (x.cross y)}, unit {show' (Vec3.unit {})}, half way {show' (Vec3.mix {} ⟨2.0, 4.0, 6.0⟩ 0.5)}"
+  let frames : List FrameIn := (List.range 61).map (fun n =>
+    { now := n * 16667, mouseX := 0.0, mouseY := 0.0, events := if n == 9 then [.down "Space"] else [] })
+  let loop := frames.foldl (Loop.frame counter.rules) (Loop.start counter.rules 7)
+  IO.println s!"played: {loop.state.steps} steps, {loop.state.presses} presses"

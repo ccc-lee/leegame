@@ -70,7 +70,7 @@ def many {α : Type} (new : Random.Pcg → α × Random.Pcg) : Nat → Random.Pc
     (a :: rest, g)
 
 def newNight (g : Random.Pcg) (best : Nat) (mouse : Float × Float) : Night :=
-  let (flies, g) := many newFly 6 g
+  let (flies, g) := many newFly 4 g
   let (rain, g) := many newDrop 8 g
   { dice := g, best := best, mouse := mouse, flies := flies, rain := rain }
 
@@ -110,7 +110,7 @@ def flies (s : Night) : Night :=
     let f := f.step
     if circlesTouch s.x s.y 16.0 f.x f.y 8.0 then
       let (f, dice) := newFly s.dice
-      (f :: fs, { s with dice := dice, caught := s.caught + 1, light := Float.min 1.0 (s.light + 0.18) })
+      (f :: fs, { s with dice := dice, caught := s.caught + 1, light := Float.min 1.0 (s.light + 0.1) })
     else (f :: fs, s)) ([], s)
   { s with flies := fs }
 
@@ -122,10 +122,10 @@ def rain (s : Night) : Night :=
     let hit := circleTouchesRect s.x s.y 13.0 (d.x - 1.0) (d.y - 14.0) 2.0 14.0
     if hit || Float.lt (H + 14.0) d.y then
       let (d, dice) := newDrop s.dice
-      (d :: ds, { s with dice := dice, light := if hit then s.light - 0.2 else s.light })
+      (d :: ds, { s with dice := dice, light := if hit then s.light - 0.15 else s.light })
     else (d :: ds, s)) ([], s)
-  -- Every eight seconds one drop more, up to thirty.
-  if s.steps % 480 == 479 && ds.length < 30 then
+  -- Every four seconds one drop more, up to sixty.
+  if s.steps % 240 == 239 && ds.length < 60 then
     let (d, dice) := newDrop s.dice
     { s with rain := d :: ds, dice := dice }
   else { s with rain := ds }
@@ -135,7 +135,9 @@ def step (i : Input) (s : Night) : Night :=
     if i.pressedAny ["Space", "Enter", "Mouse0"] then newNight s.dice s.best (i.mouseX, i.mouseY) else s
   else
     let s := rain (flies (walk i s))
-    let s := { s with steps := s.steps + 1, light := s.light - 0.0012, best := Nat.max s.best s.caught }
+    -- The night takes more and more.
+    let fades := 0.001 + s.steps.toFloat * 0.0000004
+    let s := { s with steps := s.steps + 1, light := s.light - fades, best := Nat.max s.best s.caught }
     if Float.le s.light 0.0 then { s with light := 0.0, over := true } else s
 
 /-! ## The picture -/
@@ -160,7 +162,7 @@ def lit (s : Night) (x y : Float) : Float :=
 
 def halo (s : Night) : List Draw :=
   if s.over then [] else
-  (List.range 9).map (fun n => .circle s.x s.y (reach s * (n + 1).toFloat / 9.0) (warm.fade 0.045))
+  (List.range 24).map (fun n => .circle s.x s.y (reach s * (n + 1).toFloat / 24.0) (warm.fade 0.02))
 
 def lantern (s : Night) : List Draw :=
   let body := if s.over then Color.rgb 70 70 80 else warm.fade (0.45 + 0.55 * s.light)

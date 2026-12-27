@@ -40,6 +40,7 @@ After the first `sh build.sh`, `lee run examples/Lantern.lee` works too.
 | Example | |
 |---|---|
 | `Lantern` | 提燈: carry a lantern through the night, catch fireflies, dodge the rain. Mouse, arrow keys or WASD |
+| `Bounce` | the program above |
 | `Bench` | moving shapes, `LEEGAME_BENCH=2000 ./build/Bench` |
 
 In a project of your own: `lee add leegame --path ../leegame`, then `import leegame`.
@@ -64,7 +65,7 @@ generator in the state.
 
 ```sh
 lee test             # the loop, input and picture encoding, without a window
-sh tests/ui.sh       # plays Lantern in a real window
+sh tests/ui.sh       # plays Lantern and Bounce in a real window
 sh tests/fps.sh      # frames per second with 100 to 5000 moving shapes; keep the window in front
 ```
 

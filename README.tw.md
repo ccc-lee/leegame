@@ -40,6 +40,7 @@ sh build.sh          # leegui 的原生函式庫，再把範例編到 build/
 | 範例 | |
 |---|---|
 | `Lantern` | 提燈：提著燈走過夜晚，收集螢火蟲，躲開雨滴。用滑鼠、方向鍵或 WASD |
+| `Bounce` | 上面那個程式 |
 | `Bench` | 很多會動的圖形，`LEEGAME_BENCH=2000 ./build/Bench` |
 
 在自己的專案裡使用：`lee add leegame --path ../leegame`，然後 `import leegame`。
@@ -63,7 +64,7 @@ sh build.sh          # leegui 的原生函式庫，再把範例編到 build/
 
 ```sh
 lee test             # 迴圈、輸入和畫面編碼，不開視窗
-sh tests/ui.sh       # 在真的視窗裡玩一次「提燈」
+sh tests/ui.sh       # 在真的視窗裡玩「提燈」和 Bounce
 sh tests/fps.sh      # 100 到 5000 個會動的圖形，每秒畫幾格；量的時候讓視窗留在最前面
 ```
 

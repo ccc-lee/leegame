@@ -8,7 +8,7 @@ for js in ${*:-tests/ui/*.js}; do
   lee build -o "build/$name" "examples/$name.lee" || exit 1
   expected=$(sed -n '1s|^// ||p' "$js")
   LEEGUI_TEST_JS="$(cat "$js")" "./build/$name" > "build/$name.out" 2>&1 & game=$!
-  ( sleep 180; kill $game 2>/dev/null ) & dog=$!
+  ( sleep 180; kill $game ) >/dev/null 2>&1 & dog=$!
   wait $game; kill $dog 2>/dev/null
   actual=$(sed -n 's/^test: //p' "build/$name.out")
   if [ "$actual" = "$expected" ]; then echo "$name: ok"

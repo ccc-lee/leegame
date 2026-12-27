@@ -1,0 +1,29 @@
+name: test
+on: push
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: leegame }
+      # A branch here goes with the branch of the same name in leegui, if there is one.
+      - run: git clone -b "$BRANCH" https://github.com/ccc-lee/leegui || git clone https://github.com/ccc-lee/leegui
+        env: { BRANCH: "${{ github.ref_name }}" }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/lee
+            ~/.cargo/registry
+            leegui/native/target
+          key: ${{ runner.os }}-${{ hashFiles('leegui/native/Cargo.lock') }}
+      - run: command -v lee || cargo install lee
+      - run: lee --version; sh build.sh
+        working-directory: leegame
+      - run: lee test
+        working-directory: leegame
+      - run: sh tests/ui.sh
+        working-directory: leegame
+      - if: success() || failure()
+        run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; sh tests/fps.sh | tee "$GITHUB_STEP_SUMMARY"
+        working-directory: leegame

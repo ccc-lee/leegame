@@ -71,7 +71,7 @@ After the first `sh build.sh`, `lee run examples/TwistCube.lee` works too, for e
 | Example | |
 |---|---|
 | `Lantern` | 提燈: carry a lantern through the night, catch fireflies, dodge the rain. Mouse, arrow keys or WASD |
-| `Blocks` | 落下方塊: turn and drop falling pieces, fill rows to clear them. Left and right move, up turns clockwise and Z the other way, down falls faster, space drops, P pauses, Enter starts again. Ten rows make it faster; clearing `n` rows at once gives `n² × 100 × speed` points |
+| `Blocks` | 落下方塊: turn and drop falling pieces, fill rows to clear them. Left and right move, up turns clockwise and Z the other way, down falls faster, space drops, P pauses, Enter starts again. Ten rows make it faster; clearing `n` rows at once gives `n² × 100 × speed` points, and a dropped piece one for each row it falls |
 | `Bounce` | the first program above |
 | `Bench` | moving shapes, `LEEGAME_BENCH=2000 ./build/Bench` |
 | `PaperBoat` | 紙船, in 3D: row a paper boat over a pond at night to the floating lanterns before the candle burns down. Up, left and right, or W, A and D |

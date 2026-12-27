@@ -298,7 +298,9 @@ def point (i : Input) (s : Table) : Table :=
       else { s with grab := .nothing }.ask (s.dragged cell facing dx dy)
 
 def type (i : Input) (s : Table) : Table :=
-  let other := i.heldAny ["ShiftLeft", "ShiftRight"]
+  -- Shift may be up again when the key and it were pressed quickly.
+  let shift := ["ShiftLeft", "ShiftRight"]
+  let other := i.heldAny shift || i.pressedAny shift
   let s := s.keys.foldl (fun s (name, side) =>
     if i.pressed ("Key" ++ name) then s.ask (if other then (sideTurn side).back else sideTurn side) else s) s
   let s := if i.pressed "Space" then s.mix else if i.pressed "Enter" then s.restore else s

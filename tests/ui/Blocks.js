@@ -1,12 +1,14 @@
 // left true, turns true, falls true, lands true, drawn true, paused true, to the top true, again true
 // The whole game in its window: keys, a pause, the end and a new game. `last` is the last picture.
 const old = leeCall;
-let last = '';
-leeCall = async (cmd, arg) => { const said = await old(cmd, arg); if (cmd === 'frame') last = said; return said; };
+let last = '', count = 0;
+leeCall = async (cmd, arg) => { const said = await old(cmd, arg); if (cmd === 'frame') { last = said; count++; } return said; };
 const until = async (f, seconds) => { for (let i = 0; i < seconds * 10 && !f(); i++) await leeguiSleep(100); return f(); };
+// What was pressed is in the picture after a few more pictures, however slow the machine is.
+const frames = async () => { const goal = count + 4; await until(() => count >= goal, 20); };
 const key = async code => {
   for (const type of ['keydown', 'keyup']) dispatchEvent(new KeyboardEvent(type, { code, cancelable: true }));
-  await leeguiSleep(100);
+  await frames();
 };
 // Where the light spots of the squares in the well are: the falling piece is drawn last, so it has the last four.
 const squares = () => [...last.matchAll(/circle\n(\d+)\n(\d+)\n750\n/g)].map(m => [m[1] / 100, m[2] / 100]);
@@ -24,7 +26,7 @@ for (let i = 0; i < 4; i++) { four.push(form()); await key('ArrowUp'); }
 const turns = form() === four[0] && (new Set(four).size > 1 || four[0] === '0,0 0,27 27,0 27,27');
 const y = middle(1);
 dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', cancelable: true })); await leeguiSleep(500);
-dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowDown' })); await leeguiSleep(100);
+dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowDown' })); await frames();
 const falls = middle(1) - y > 100;
 await key('Space');
 const lands = squares().length === 8 && Math.max(...squares().map(s => s[1])) > 550;

@@ -6,6 +6,7 @@
 -- expect: restored in the middle of scrambling and turning: true
 -- expect: solved by hand: won true in 25 turns, the way back is empty true
 -- expect: keys: front 1 1 2, from the right 2 1 1, from the back 1 1 0, from the left 0 1 1
+-- expect: shift: held true, pressed and up again true
 -- expect: the mouse finds every side it can see: 27 of 27
 -- expect: a sticker goes where it is dragged: 108 of 108
 -- expect: played with the mouse: a turn true, a look true, buttons true
@@ -71,6 +72,10 @@ def main : IO Unit := do
 
   let from' (yaw : Float) : Table := { newTable 1 with yaw := yaw }
   IO.println s!"keys: front {cell ((from' 0.0).around 0)}, from the right {cell ((from' 1.5).around 0)}, from the back {cell ((from' (-3.0)).around 0)}, from the left {cell ((from' (-1.5)).around 0)}"
+
+  let f := sideTurn ⟨1, 1, 2⟩
+  let one (i : Input) : List Move := (step i (newTable 1)).history
+  IO.println s!"shift: held {yes (one { fresh := ["KeyF"], keys := ["ShiftLeft"] } == [f.back])}, pressed and up again {yes (one { fresh := ["KeyF", "ShiftLeft"] } == [f.back] && one { fresh := ["KeyF"] } == [f])}"
 
   let s := newTable 1
   let faces := [(⟨1, 1, 2⟩ : Cell), ⟨2, 1, 1⟩, ⟨1, 2, 1⟩].flatMap (fun side =>

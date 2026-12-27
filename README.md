@@ -69,6 +69,20 @@ sh tests/ui.sh       # plays Lantern and Bounce in a real window
 sh tests/fps.sh      # frames per second with 100 to 5000 moving shapes; keep the window in front
 ```
 
+## Speed
+
+`sh tests/fps.sh` on GitHub's macOS machine (macOS 26.7, a virtual Apple M1 with 3 cores, not a Mac on a desk), ten
+seconds each, 2026-12-27. The window offered 60 frames a second. "Lee" is from the page's question to the answer: the
+step, the picture and the way there and back.
+
+| moving shapes | pictures per second | Lee, half (ms) | Lee, 99% (ms) |
+|---|---|---|---|
+| 100 | 59.9 | 2 | 5 |
+| 500 | 59.9 | 4 | 7 |
+| 1000 | 60.0 | 4 | 7 |
+| 2000 | 60.0 | 5 | 7 |
+| 5000 | 55.8 | 11 | 16 |
+
 ## Documentation
 
 [doc/roadmap.md](doc/roadmap.md) (Traditional Chinese): how the parts fit together, what a frame does, the versions to

@@ -16,11 +16,11 @@ structure Ball where
 
 def bounce : Game Ball where
   title := "Bounce"
-  init _ := { x := 100, dx := 4 }
+  init _ := { x := 100.0, dx := 4.0 }
   update input b :=
     if input.pressed "Space" then { b with dx := -b.dx }
     else { b with x := b.x + b.dx }
-  draw b := [.clear (.rgb 20 24 40), .circle b.x 300 20 (.rgb 255 200 80)]
+  draw b := [.clear (.rgb 20 24 40), .circle b.x 300.0 20.0 (.rgb 255 200 80)]
 
 def main : IO Unit := bounce.run
 ```

@@ -1,0 +1,23 @@
+/-! # Do two shapes touch? -/
+
+namespace Game
+
+/-- Two circles, each by its centre and radius. -/
+def circlesTouch (x1 y1 r1 x2 y2 r2 : Float) : Bool :=
+  let dx := x1 - x2
+  let dy := y1 - y2
+  let r := r1 + r2
+  Float.le (dx * dx + dy * dy) (r * r)
+
+/-- Two rectangles, each by its top left corner, width and height. -/
+def rectsTouch (x1 y1 w1 h1 x2 y2 w2 h2 : Float) : Bool :=
+  Float.le x1 (x2 + w2) && Float.le x2 (x1 + w1) && Float.le y1 (y2 + h2) && Float.le y2 (y1 + h1)
+
+/-- A number brought between two others. -/
+def clamp (low high x : Float) : Float := Float.max low (Float.min high x)
+
+/-- A circle by its centre and radius, and a rectangle by its top left corner, width and height. -/
+def circleTouchesRect (cx cy r x y w h : Float) : Bool :=
+  circlesTouch cx cy r (clamp x (x + w) cx) (clamp y (y + h) cy) 0.0
+
+end Game

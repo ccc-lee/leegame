@@ -1,0 +1,51 @@
+-- How many shapes can move at 60 frames a second? LEEGAME_BENCH says how many (1000).
+-- Run: LEEGAME_BENCH=2000 lee run examples/Bench.lee   (tests/fps.sh measures several)
+import Game
+import Std.Random
+
+open Game
+
+structure Thing where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  color : Color
+
+def new (g : Random.Pcg) : Thing × Random.Pcg :=
+  let (x, g) := g.float
+  let (y, g) := g.float
+  let (dx, g) := g.float
+  let (dy, g) := g.float
+  let (c, g) := g.below 16777216
+  ({ x := x * 780.0, y := y * 580.0, dx := dx * 6.0 - 3.0, dy := dy * 6.0 - 3.0,
+     color := .rgb (c / 65536) (c / 256) c }, g)
+
+def things : Nat → Random.Pcg → List Thing → List Thing
+  | 0, _, ts => ts
+  | n + 1, g, ts =>
+    let (t, g) := new g
+    things n g (t :: ts)
+
+def Thing.step (t : Thing) : Thing :=
+  let x := t.x + t.dx
+  let y := t.y + t.dy
+  { t with x := x, y := y,
+           dx := if Float.lt x 0.0 || Float.lt 780.0 x then -t.dx else t.dx,
+           dy := if Float.lt y 0.0 || Float.lt 580.0 y then -t.dy else t.dy }
+
+/-- Half circles, half rectangles, and one in twenty a text. -/
+def Thing.draw (n : Nat) (t : Thing) : Draw :=
+  if n % 20 == 0 then .text t.x t.y 16.0 .left t.color "leegame"
+  else if n % 2 == 0 then .circle (t.x + 10.0) (t.y + 10.0) 10.0 t.color
+  else .rect t.x t.y 20.0 20.0 t.color
+
+def bench (count : Nat) : Game (List Thing) where
+  title := s!"leegame: {count}"
+  init seed := things count (Random.Pcg.seed seed) []
+  update _ ts := ts.map Thing.step
+  draw ts := .clear (.rgb 16 18 28) :: ts.mapIdx Thing.draw
+
+def main : IO Unit := do
+  let count ← IO.getEnv "LEEGAME_BENCH"
+  (bench ((count.bind String.toNat?).getD 1000)).run

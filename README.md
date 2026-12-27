@@ -2,7 +2,7 @@
 
 English | [繁體中文](README.tw.md)
 
-A 2D game engine for [Lee](https://github.com/ccc-lee/lee), on [leegui](https://github.com/ccc-lee/leegui)'s window.
+A 2D and 3D game engine for [Lee](https://github.com/ccc-lee/lee), on [leegui](https://github.com/ccc-lee/leegui)'s window.
 A game is three pure functions; the engine takes care of the window, time, input and drawing.
 
 ```lean
@@ -23,6 +23,33 @@ def bounce : Game Ball where
 def main : IO Unit := bounce.run
 ```
 
+A 3D game is the same with a `Scene` instead of a list of shapes. [three.js](https://threejs.org) draws it, but the game
+does not see that:
+
+```lean
+import Game
+open Game
+
+structure Cube where
+  angle : Float := 0.0
+  speed : Float := 0.02
+
+def cube : Game3D Cube where
+  title := "Cube"
+  init _ := {}
+  update input c :=
+    let speed := if input.pressed "Space" then -c.speed else c.speed
+    { angle := c.angle + speed, speed := speed }
+  draw c :=
+    { camera := { pos := ⟨0.0, 3.0, 6.0⟩, target := ⟨0.0, 0.8, 0.0⟩ }
+      solids := [
+        { shape := .box 5.0 0.2 5.0, pos := ⟨0.0, -0.1, 0.0⟩, color := .rgb 150 110 80 },
+        { shape := .box 1.5 1.5 1.5, pos := ⟨0.0, 0.75, 0.0⟩, turn := .aroundY c.angle, color := .rgb 255 120 80 }]
+      over := [.text 400.0 560.0 18.0 .center .white "Space: the other way"] }
+
+def main : IO Unit := cube.run
+```
+
 ## Build and run (macOS)
 
 Needs Rust, the Xcode Command Line Tools and `lee` (`cargo install lee`). The two repositories sit side by side:
@@ -32,16 +59,21 @@ git clone https://github.com/ccc-lee/leegui
 git clone https://github.com/ccc-lee/leegame
 cd leegame
 sh build.sh          # leegui's native library, then the examples into build/
-./build/Lantern      # the game
+./build/Lantern      # the 2D game
+./build/PaperBoat    # the 3D game
 ```
 
-After the first `sh build.sh`, `lee run examples/Lantern.lee` works too.
+After the first `sh build.sh`, `lee run examples/PaperBoat.lee` works too. Nothing is loaded from the network: three.js is in
+[three/](three) and becomes a part of the program.
 
 | Example | |
 |---|---|
 | `Lantern` | 提燈: carry a lantern through the night, catch fireflies, dodge the rain. Mouse, arrow keys or WASD |
-| `Bounce` | the program above |
+| `Bounce` | the first program above |
 | `Bench` | moving shapes, `LEEGAME_BENCH=2000 ./build/Bench` |
+| `PaperBoat` | 紙船, in 3D: row a paper boat over a pond at night to the floating lanterns before the candle burns down. Up, left and right, or W, A and D |
+| `Cube` | the second program above |
+| `Bench3D` | moving solids, `LEEGAME_BENCH=2000 ./build/Bench3D` |
 
 In a project of your own: `lee add leegame --path ../leegame`, then `import leegame`.
 
@@ -61,12 +93,31 @@ In a project of your own: `lee add leegame --path ../leegame`, then `import leeg
 The window scales the picture; coordinates are always the game's own. `import Std.Random` has random numbers: keep the
 generator in the state.
 
+### 3D
+
+x goes to the right, y up and z towards you. Angles are in radians.
+
+| | |
+|---|---|
+| `Game3D σ` | as `Game σ`, but `draw : σ → Scene` |
+| `Scene` | `camera`, `sky` (a colour), `fog` (the distance at which things are lost in it), `lights`, `shadows` (how far around the camera's target there are any), `solids`, `over : List Draw` (flat, on top: points, words). All have defaults |
+| `Camera` | `pos`, `target`, `view` (degrees from top to bottom) |
+| `Solid` | `shape`, `pos`, `turn`, `color` (with `c.fade 0.5` one sees through it), `rough`, `metal`, `glow` |
+| `Shape3` | `.box w h d`, `.ball r`, `.oval w h d`, `.cylinder r h`, `.cone r h`, `.pyramid w h d`, `.ring r tube`, `.floor w d` |
+| `Light` | `.ambient c power`, `.sun dir c power` (the first one throws shadows), `.lamp pos c power reach` (the 16 nearest to the camera's target are drawn) |
+| `Vec3` | `⟨1.0, 2.0, 3.0⟩`, `+`, `-`, `scale`, `dot`, `cross`, `length`, `distance`, `unit`, `mix` |
+| `Turn` | `.none`, `.aroundX a`, `.aroundY a`, `.aroundZ a`, `.around axis a`; `a * b` turns by `b` first; `t.apply v` |
+| `Backend3D` | what shows the scenes; `Game.three` is three.js in leegui's window. `g.runOn backend seed` |
+
+Solids with the same kind of shape, `rough` and `metal` are drawn in one go, whatever their size and colour.
+
 ## Tests
 
 ```sh
 lee test             # the loop, input and picture encoding, without a window
-sh tests/ui.sh       # plays Lantern and Bounce in a real window
+sh tests/ui.sh       # plays Lantern, PaperBoat, Bounce and Cube in a real window
 sh tests/fps.sh      # frames per second with 100 to 5000 moving shapes; keep the window in front
+sh tests/fps.sh 3d   # the same with solids
 ```
 
 ## Speed
@@ -86,8 +137,9 @@ step, the picture and the way there and back.
 ## Documentation
 
 [doc/roadmap.md](doc/roadmap.md) (Traditional Chinese): how the parts fit together, what a frame does, the versions to
-come (sprites, sound, tile maps).
+come (sprites, 3D models, sound, tile maps).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). `three/three.c` holds [three.js](https://github.com/mrdoob/three.js) 0.188.0, also MIT:
+[three/LICENSE](three/LICENSE). `sh three/build.sh` makes it from the npm package.

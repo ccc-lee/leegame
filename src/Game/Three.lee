@@ -78,7 +78,9 @@ def encode (s : Scene) : String :=
 
 /-- How the page draws a scene: `show(picture)`. -/
 def script : String := "
-const view = new THREE.WebGLRenderer({ canvas: document.getElementById('space'), antialias: true });
+let view;
+try { view = new THREE.WebGLRenderer({ canvas: document.getElementById('space'), antialias: true }); }
+catch (e) { document.body.textContent = '3D needs WebGL 2. ' + e.message; throw e; }
 view.shadowMap.enabled = true;
 view.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 2000);

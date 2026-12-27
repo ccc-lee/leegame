@@ -137,8 +137,8 @@ def step (i : Input) (s : Pond) : Pond :=
     if i.pressedAny ["Space", "Enter"] then newPond s.dice s.best else ripple s
   else
     let s := ripple (gather (bump (row i s)))
-    -- The more lanterns, the faster it burns.
-    { s with candle := s.candle - 1 - (if s.steps % 60 < 2 * s.found then 1 else 0) }
+    -- Each lantern makes it burn a tenth faster.
+    { s with candle := s.candle - 1 - s.found / 10 - (if s.steps % 10 < s.found % 10 then 1 else 0) }
 
 /-! ## The picture -/
 

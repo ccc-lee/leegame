@@ -2,7 +2,7 @@
 
 [English](README.md) | 繁體中文
 
-用 [Lee](https://github.com/ccc-lee/lee) 寫 2D 遊戲的引擎，畫在 [leegui](https://github.com/ccc-lee/leegui) 的視窗裡。
+用 [Lee](https://github.com/ccc-lee/lee) 寫 2D 和 3D 遊戲的引擎，畫在 [leegui](https://github.com/ccc-lee/leegui) 的視窗裡。
 遊戲是三個純函數，視窗、時間、輸入和繪圖都交給引擎。
 
 ```lean
@@ -23,6 +23,32 @@ def bounce : Game Ball where
 def main : IO Unit := bounce.run
 ```
 
+3D 遊戲也一樣，只是 `draw` 給的是一個 `Scene`，不是一串圖形。畫的是 [three.js](https://threejs.org)，但遊戲程式看不到它：
+
+```lean
+import Game
+open Game
+
+structure Cube where
+  angle : Float := 0.0
+  speed : Float := 0.02
+
+def cube : Game3D Cube where
+  title := "Cube"
+  init _ := {}
+  update input c :=
+    let speed := if input.pressed "Space" then -c.speed else c.speed
+    { angle := c.angle + speed, speed := speed }
+  draw c :=
+    { camera := { pos := ⟨0.0, 3.0, 6.0⟩, target := ⟨0.0, 0.8, 0.0⟩ }
+      solids := [
+        { shape := .box 5.0 0.2 5.0, pos := ⟨0.0, -0.1, 0.0⟩, color := .rgb 150 110 80 },
+        { shape := .box 1.5 1.5 1.5, pos := ⟨0.0, 0.75, 0.0⟩, turn := .aroundY c.angle, color := .rgb 255 120 80 }]
+      over := [.text 400.0 560.0 18.0 .center .white "Space: the other way"] }
+
+def main : IO Unit := cube.run
+```
+
 ## 建置與執行（macOS）
 
 需要 Rust、Xcode Command Line Tools 與 `lee`（`cargo install lee`）。兩個 repository 放在同一個目錄下：
@@ -32,16 +58,20 @@ git clone https://github.com/ccc-lee/leegui
 git clone https://github.com/ccc-lee/leegame
 cd leegame
 sh build.sh          # leegui 的原生函式庫，再把範例編到 build/
-./build/Lantern      # 遊戲
+./build/Lantern      # 2D 遊戲
+./build/PaperBoat    # 3D 遊戲
 ```
 
-第一次 `sh build.sh` 之後，也可以用 `lee run examples/Lantern.lee`。
+第一次 `sh build.sh` 之後，也可以用 `lee run examples/PaperBoat.lee`。執行時不用網路：three.js 放在 [three/](three)，會編進程式裡。
 
 | 範例 | |
 |---|---|
 | `Lantern` | 提燈：提著燈走過夜晚，收集螢火蟲，躲開雨滴。用滑鼠、方向鍵或 WASD |
-| `Bounce` | 上面那個程式 |
+| `Bounce` | 上面第一個程式 |
 | `Bench` | 很多會動的圖形，`LEEGAME_BENCH=2000 ./build/Bench` |
+| `PaperBoat` | 紙船（3D）：夜裡在池塘上划紙船，趁蠟燭燒完之前去收水燈。用上、左、右鍵，或 W、A、D |
+| `Cube` | 上面第二個程式 |
+| `Bench3D` | 很多會動的立體，`LEEGAME_BENCH=2000 ./build/Bench3D` |
 
 在自己的專案裡使用：`lee add leegame --path ../leegame`，然後 `import leegame`。
 
@@ -60,12 +90,31 @@ sh build.sh          # leegui 的原生函式庫，再把範例編到 build/
 
 視窗會縮放畫面，座標永遠是遊戲自己的。亂數用 `import Std.Random`，把產生器放在狀態裡。
 
+### 3D
+
+x 向右，y 向上，z 朝向你。角度用弧度。
+
+| | |
+|---|---|
+| `Game3D σ` | 和 `Game σ` 一樣，但 `draw : σ → Scene` |
+| `Scene` | `camera`、`sky`（天空的顏色）、`fog`（多遠會完全隱沒在天空的顏色裡）、`lights`、`shadows`（鏡頭目標周圍多遠有影子）、`solids`、`over : List Draw`（平的，疊在最上面：分數、文字）。每一項都有預設值 |
+| `Camera` | `pos`、`target`、`view`（從上到下看到幾度） |
+| `Solid` | `shape`、`pos`、`turn`、`color`（用 `c.fade 0.5` 就半透明）、`rough`、`metal`、`glow` |
+| `Shape3` | `.box w h d`、`.ball r`、`.oval w h d`、`.cylinder r h`、`.cone r h`、`.pyramid w h d`、`.ring r tube`、`.floor w d` |
+| `Light` | `.ambient c power`、`.sun dir c power`（第一個太陽有影子）、`.lamp pos c power reach`（只畫離鏡頭目標最近的 16 盞） |
+| `Vec3` | `⟨1.0, 2.0, 3.0⟩`、`+`、`-`、`scale`、`dot`、`cross`、`length`、`distance`、`unit`、`mix` |
+| `Turn` | `.none`、`.aroundX a`、`.aroundY a`、`.aroundZ a`、`.around axis a`；`a * b` 先轉 `b`；`t.apply v` |
+| `Backend3D` | 負責顯示場景；`Game.three` 是 leegui 視窗裡的 three.js。`g.runOn backend seed` |
+
+同一種形狀、`rough` 和 `metal` 也相同的立體會一次畫完，大小和顏色不同也沒關係。
+
 ## 測試
 
 ```sh
 lee test             # 迴圈、輸入和畫面編碼，不開視窗
-sh tests/ui.sh       # 在真的視窗裡玩「提燈」和 Bounce
+sh tests/ui.sh       # 在真的視窗裡玩「提燈」、「紙船」、Bounce 和 Cube
 sh tests/fps.sh      # 100 到 5000 個會動的圖形，每秒畫幾格；量的時候讓視窗留在最前面
+sh tests/fps.sh 3d   # 換成立體再量一次
 ```
 
 ## 速度
@@ -83,8 +132,9 @@ sh tests/fps.sh      # 100 到 5000 個會動的圖形，每秒畫幾格；量�
 
 ## 文件
 
-[doc/roadmap.md](doc/roadmap.md)：各部分怎麼接起來、一格畫面怎麼走、之後的版本（精靈圖、音效、地圖格）。
+[doc/roadmap.md](doc/roadmap.md)：各部分怎麼接起來、一格畫面怎麼走、之後的版本（精靈圖、3D 模型、音效、地圖格）。
 
 ## 授權
 
-[MIT](LICENSE)
+[MIT](LICENSE)。`three/three.c` 裡是 [three.js](https://github.com/mrdoob/three.js) 0.188.0，也是 MIT：[three/LICENSE](three/LICENSE)。
+它由 `sh three/build.sh` 從 npm 套件產生。

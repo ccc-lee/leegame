@@ -59,19 +59,23 @@ git clone https://github.com/ccc-lee/leegui
 git clone https://github.com/ccc-lee/leegame
 cd leegame
 sh build.sh          # leegui's native library, then the examples into build/
-./build/Lantern      # the 2D game
-./build/PaperBoat    # the 3D game
+./build/Blocks       # falling blocks, 2D
+./build/TwistCube    # a cube with turning layers, 3D
+./build/Lantern      # the first 2D game
+./build/PaperBoat    # the first 3D game
 ```
 
-After the first `sh build.sh`, `lee run examples/PaperBoat.lee` works too. Nothing is loaded from the network: three.js is in
+After the first `sh build.sh`, `lee run examples/TwistCube.lee` works too, for each of them. Nothing is loaded from the network: three.js is in
 [three/](three) and becomes a part of the program.
 
 | Example | |
 |---|---|
 | `Lantern` | 提燈: carry a lantern through the night, catch fireflies, dodge the rain. Mouse, arrow keys or WASD |
+| `Blocks` | 落下方塊: turn and drop falling pieces, fill rows to clear them. Left and right move, up turns clockwise and Z the other way, down falls faster, space drops, P pauses, Enter starts again. Ten rows make it faster; clearing `n` rows at once gives `n² × 100 × speed` points |
 | `Bounce` | the first program above |
 | `Bench` | moving shapes, `LEEGAME_BENCH=2000 ./build/Bench` |
 | `PaperBoat` | 紙船, in 3D: row a paper boat over a pond at night to the floating lanterns before the candle burns down. Up, left and right, or W, A and D |
+| `TwistCube` | 轉轉方塊, in 3D: a cube of 3 × 3 × 3. Drag a sticker to turn its layer, or press F, B, L, R, U, D (Shift: the other way). Drag beside the cube, or use the arrow keys, to turn the whole cube. Space scrambles it, Enter turns it back to whole step by step |
 | `Cube` | the second program above |
 | `Bench3D` | moving solids, `LEEGAME_BENCH=2000 ./build/Bench3D` |
 
@@ -101,7 +105,7 @@ x goes to the right, y up and z towards you. Angles are in radians.
 |---|---|
 | `Game3D σ` | as `Game σ`, but `draw : σ → Scene` |
 | `Scene` | `camera`, `sky` (a colour), `fog` (the distance at which things are lost in it), `lights`, `shadows` (how far around the camera's target there are any), `solids`, `over : List Draw` (flat, on top: points, words). All have defaults |
-| `Camera` | `pos`, `target`, `view` (degrees from top to bottom) |
+| `Camera` | `pos`, `target`, `view` (degrees from top to bottom); `c.ray width height x y` is the way through a point of the picture, such as the mouse, and `c.seen width height p` where a point of the scene is in the picture |
 | `Solid` | `shape`, `pos`, `turn`, `color` (with `c.fade 0.5` one sees through it), `rough`, `metal`, `glow` |
 | `Shape3` | `.box w h d`, `.ball r`, `.oval w h d`, `.cylinder r h`, `.cone r h`, `.pyramid w h d`, `.ring r tube`, `.floor w d` |
 | `Light` | `.ambient c power`, `.sun dir c power` (the first one throws shadows), `.lamp pos c power reach` (the 16 nearest to the camera's target are drawn) |
@@ -115,7 +119,7 @@ Solids with the same kind of shape, `rough` and `metal` are drawn in one go, wha
 
 ```sh
 lee test             # the loop, input and picture encoding, without a window
-sh tests/ui.sh       # plays Lantern, PaperBoat, Bounce and Cube in a real window
+sh tests/ui.sh       # plays Blocks, TwistCube, Lantern, PaperBoat, Bounce and Cube in a real window
 sh tests/fps.sh      # frames per second with 100 to 5000 moving shapes; keep the window in front
 sh tests/fps.sh 3d   # the same with solids
 ```

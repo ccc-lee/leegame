@@ -8,6 +8,7 @@
 -- expect: turned: z to 1 0 0, x to 0 1 0, y to 0 0 1
 -- expect: first the right one: 0 0 -1, 0 1 0
 -- expect: vectors: length 5, cross 0 0 1, unit 0 0 0, half way 1 2 3
+-- expect: seen: the target 400 300, up and to the right true, behind false, the ray goes back there true
 -- expect: played: 60 steps, 1 presses
 import Game
 
@@ -53,6 +54,15 @@ def main : IO Unit := do
   let both := Turn.aroundY quarter * Turn.aroundZ quarter
   IO.println s!"first the right one: {show' ((Turn.aroundY quarter).apply x)}, {show' (both.apply x)}"
   IO.println s!"vectors: length {Canvas.inParts 1.0 (Vec3.length ⟨0.0, 3.0, 4.0⟩)}, cross {show' (x.cross y)}, unit {show' (Vec3.unit {})}, half way {show' (Vec3.mix {} ⟨2.0, 4.0, 6.0⟩ 0.5)}"
+  let camera : Camera := { pos := ⟨3.0, 4.0, 9.0⟩, target := ⟨1.0, 0.0, 1.0⟩, view := 40.0 }
+  let at' (p : Vec3) : Float × Float := (camera.seen 800.0 600.0 p).getD (0.0, 0.0)
+  let mid := at' camera.target
+  let p : Vec3 := ⟨2.5, 1.0, 0.5⟩
+  let (px, py) := at' p
+  let ray := camera.ray 800.0 600.0 px py
+  let back := (ray.unit - (p - camera.pos).unit).length
+  let more := Float.lt 400.0 (at' (camera.target + ⟨1.0, 0.0, 0.0⟩)).1 && Float.lt (at' (camera.target + y)).2 300.0
+  IO.println s!"seen: the target {Canvas.inParts 1.0 mid.1} {Canvas.inParts 1.0 mid.2}, up and to the right {toString more}, behind {toString (camera.seen 800.0 600.0 ⟨4.0, 5.0, 12.0⟩).isSome}, the ray goes back there {toString (Float.lt back 0.000001)}"
   let frames : List FrameIn := (List.range 61).map (fun n =>
     { now := n * 16667, mouseX := 0.0, mouseY := 0.0, events := if n == 9 then [.down "Space"] else [] })
   let loop := frames.foldl (Loop.frame counter.rules) (Loop.start counter.rules 7)

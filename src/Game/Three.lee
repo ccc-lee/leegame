@@ -315,6 +315,7 @@ def page (library : String) (width height : Nat) : String :=
 html,body{height:100%;margin:0;background:#000;overflow:hidden}
 body{display:grid;place-items:center;color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 canvas{grid-area:1/1}
+#game{position:relative;z-index:1}
 </style></head><body><canvas id=\"space\"></canvas><canvas id=\"game\"></canvas><script>
 " ++ library ++ "</script><script>
 " ++ Canvas.script width height "canvas.getContext('2d')" ++ script ++ Canvas.loop ++ hooks ++ "</script></body></html>"

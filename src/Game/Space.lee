@@ -130,6 +130,32 @@ structure Camera where
   /-- How much it sees from top to bottom, in degrees. -/
   view : Float := 50.0
 
+namespace Camera
+
+/-- What is to the right, up and ahead for the camera, each one unit long. -/
+def axes (c : Camera) : Vec3 × Vec3 × Vec3 :=
+  let ahead := (c.target - c.pos).unit
+  let right := (ahead.cross ⟨0.0, 1.0, 0.0⟩).unit
+  (right, right.cross ahead, ahead)
+
+/-- The way from the camera through a point of a picture of this width and height, such as the mouse: everything seen
+there is at `c.pos + (c.ray …).scale t` for some `t` above 0.0. -/
+def ray (c : Camera) (width height x y : Float) : Vec3 :=
+  let (right, up, ahead) := c.axes
+  let k := Float.tan (c.view * Float.pi / 360.0) / (height / 2.0)
+  ahead + right.scale ((x - width / 2.0) * k) + up.scale ((height / 2.0 - y) * k)
+
+/-- Where a point of the scene is in a picture of this width and height; `none` behind the camera. -/
+def seen (c : Camera) (width height : Float) (p : Vec3) : Option (Float × Float) :=
+  let (right, up, ahead) := c.axes
+  let way := p - c.pos
+  let far := way.dot ahead
+  if Float.le far 0.0 then none else
+  let k := height / 2.0 / Float.tan (c.view * Float.pi / 360.0) / far
+  some (width / 2.0 + way.dot right * k, height / 2.0 - way.dot up * k)
+
+end Camera
+
 structure Scene where
   camera : Camera := {}
   /-- The colour where nothing is. -/

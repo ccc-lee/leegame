@@ -1,0 +1,311 @@
+import Game
+import Std.Random
+
+/-! # The rules of 轉轉方塊
+
+A cube of 3 × 3 × 3 whose layers turn. The cube is a list of stickers, each with a cell and the way it faces, so a turn
+is the same small function for both. Everything is pure; `tests/TwistCubeTest.lee` checks it without a window. -/
+
+namespace TwistCube
+
+open Game
+
+/-! ## The cube -/
+
+inductive Axis where
+  | x
+  | y
+  | z
+  deriving BEq, Repr
+
+/-- A cell of the cube: 0, 1 or 2 along x, y and z, so 1 is the middle. A direction is the cell in the middle of the side
+it points to: right is `⟨2, 1, 1⟩`. -/
+structure Cell where
+  x : Nat
+  y : Nat
+  z : Nat
+  deriving BEq, Repr
+
+def Cell.along (c : Cell) : Axis → Nat
+  | .x => c.x
+  | .y => c.y
+  | .z => c.z
+
+/-- Where a quarter turn takes a cell, anticlockwise when the axis points at you. -/
+def Cell.quarter (c : Cell) : Axis → Cell
+  | .x => ⟨c.x, 2 - c.z, c.y⟩
+  | .y => ⟨c.z, c.y, 2 - c.x⟩
+  | .z => ⟨2 - c.y, c.x, c.z⟩
+
+def Cell.quarters (c : Cell) (a : Axis) : Nat → Cell
+  | 0 => c
+  | n + 1 => (c.quarter a).quarters a n
+
+/-- The six sides: right, left, top, bottom, front and back. -/
+def sides : List Cell := [⟨2, 1, 1⟩, ⟨0, 1, 1⟩, ⟨1, 2, 1⟩, ⟨1, 0, 1⟩, ⟨1, 1, 2⟩, ⟨1, 1, 0⟩]
+
+/-- The axis on which a side lies. -/
+def Cell.axis (side : Cell) : Axis := if side.x != 1 then .x else if side.y != 1 then .y else .z
+
+def cells : List Cell :=
+  (List.range 27).map (fun n => ⟨n / 9, n / 3 % 3, n % 3⟩)
+
+structure Sticker where
+  at' : Cell
+  facing : Cell
+  /-- The side where it belongs, by its number in `sides`. -/
+  color : Nat
+  deriving BEq, Repr
+
+abbrev Cube := List Sticker
+
+/-- Every sticker on its own side. -/
+def whole : Cube :=
+  sides.enum.flatMap (fun (n, side) =>
+    (cells.filter (fun c => c.along side.axis == side.along side.axis)).map (fun c => { at' := c, facing := side, color := n }))
+
+/-- A layer turns: 0, 1 or 2 along the axis, and one to three quarters anticlockwise when the axis points at you. -/
+structure Move where
+  axis : Axis
+  layer : Nat
+  quarters : Nat
+  deriving BEq, Repr
+
+def Move.back (m : Move) : Move := { m with quarters := (4 - m.quarters) % 4 }
+
+def Cube.turn (c : Cube) (m : Move) : Cube :=
+  c.map (fun s =>
+    if s.at'.along m.axis == m.layer then
+      { s with at' := s.at'.quarters m.axis m.quarters, facing := s.facing.quarters m.axis m.quarters }
+    else s)
+
+/-- Whether every side has one colour, however the cube as a whole lies. -/
+def Cube.solved (c : Cube) : Bool :=
+  sides.all (fun side => match c.filter (·.facing == side) with
+    | [] => false
+    | s :: ss => ss.all (·.color == s.color))
+
+/-- A quarter turn of a side, clockwise when you look at it. -/
+def sideTurn (side : Cell) : Move :=
+  let layer := side.along side.axis
+  { axis := side.axis, layer := layer, quarters := if layer == 2 then 3 else 1 }
+
+/-! ## The way back -/
+
+/-- The turns since the cube was whole, the last one first, with one more. Turns about one axis can change places, so two
+of the same layer with only such turns between them become one, or none. That keeps the way back short. -/
+def remember (m : Move) : List Move → List Move
+  | [] => [m]
+  | h :: hs =>
+    if h.axis != m.axis then m :: h :: hs
+    else if h.layer == m.layer then
+      let n := (h.quarters + m.quarters) % 4
+      if n == 0 then hs else { h with quarters := n } :: hs
+    else h :: remember m hs
+
+/-- So many random turns of outer layers, none about the axis of the one before. -/
+def scramble : Nat → Axis → Random.Pcg → List Move × Random.Pcg
+  | 0, _, g => ([], g)
+  | n + 1, before, g =>
+    let (a, g) := g.below 2
+    let (layer, g) := g.below 2
+    let (quarters, g) := g.below 3
+    let axis := ([Axis.x, .y, .z].filter (· != before)).getD a .x
+    let (rest, g) := scramble n axis g
+    ({ axis := axis, layer := 2 * layer, quarters := quarters + 1 } :: rest, g)
+
+/-! ## The game -/
+
+inductive Mode where
+  /-- The player turns. -/
+  | free
+  | scrambling
+  | restoring
+  deriving BEq, Repr
+
+/-- What the mouse holds. -/
+inductive Grab where
+  | nothing
+  /-- The cube as a whole, to look at it from elsewhere. -/
+  | view
+  /-- A cell's side, and where on the screen it was taken. -/
+  | side (cell facing : Cell) (x y : Float)
+
+/-- A turn that is being shown: the cube has it already. -/
+structure Shown where
+  move : Move
+  /-- Steps until it is there. -/
+  left : Nat
+  /-- How many steps it takes. -/
+  all : Nat
+
+structure Table where
+  dice : Random.Pcg
+  cube : Cube := whole
+  mode : Mode := .free
+  /-- The way back to a whole cube. -/
+  history : List Move := []
+  /-- Turns that are still to come. -/
+  plan : List Move := []
+  shown : Option Shown := none
+  /-- Steps for a quarter while the cube is restored. -/
+  pace : Nat := 14
+  /-- The player's turns since the cube was scrambled. -/
+  turns : Nat := 0
+  scrambled : Bool := false
+  /-- The player has solved it. -/
+  won : Bool := false
+  /-- From where one looks: around the cube, 0.0 from the front (z) and more to the right, and up. -/
+  yaw : Float := 0.55
+  pitch : Float := 0.5
+  grab : Grab := .nothing
+  mouse : Float × Float := (0.0, 0.0)
+
+def newTable (seed : Nat) : Table := { dice := Random.Pcg.seed seed }
+
+/-- A turn begins. -/
+def Table.begin (s : Table) (m : Move) (steps : Nat) : Table :=
+  let steps := if m.quarters == 2 then steps * 3 / 2 else steps
+  { s with cube := s.cube.turn m, shown := some { move := m, left := steps, all := steps } }
+
+/-- The next turn, if there is one. -/
+def Table.next (s : Table) : Table :=
+  let s := { s with shown := none }
+  if s.mode == .restoring then
+    match s.history with
+    | [] => { s with mode := .free, scrambled := false }
+    | m :: ms => { s with history := ms }.begin m.back s.pace
+  else
+    match s.plan with
+    | [] => { s with mode := .free }
+    | m :: ms =>
+      let s := { s with plan := ms, history := remember m s.history }
+      if s.mode == .scrambling then s.begin m 5
+      else
+        let s := { s with won := false, turns := s.turns + 1 }.begin m (if ms.isEmpty then 12 else 6)
+        if s.cube.solved then { s with history := [], won := s.scrambled, scrambled := false } else s
+
+def Table.advance (s : Table) : Table :=
+  match s.shown with
+  | some t => if t.left > 1 then { s with shown := some { t with left := t.left - 1 } } else s.next
+  | none => s.next
+
+/-- The player asks for a turn. While the cube turns by itself nothing happens. -/
+def Table.ask (s : Table) (m : Move) : Table := if s.mode == .free then { s with plan := s.plan ++ [m] } else s
+
+def Table.mix (s : Table) : Table :=
+  let (plan, dice) := scramble 25 .y s.dice
+  { s with dice := dice, plan := plan, mode := .scrambling, turns := 0, scrambled := true, won := false }
+
+/-- All turns are taken back, faster when they are many. -/
+def Table.restore (s : Table) : Table :=
+  { s with plan := [], mode := .restoring, won := false, pace := Nat.max 2 (Nat.min 14 (900 / Nat.max 1 s.history.length)) }
+
+/-! ## Looking at it -/
+
+def width : Float := 800.0
+def height : Float := 600.0
+
+def Table.camera (s : Table) : Camera :=
+  let far := 11.0
+  let flat := far * Float.cos s.pitch
+  { pos := ⟨flat * Float.sin s.yaw, far * Float.sin s.pitch, flat * Float.cos s.yaw⟩, view := 34.0 }
+
+/-- A side as seen from the camera: 0 the front, 1 the right one, 2 the back and 3 the left one. -/
+def Table.around (s : Table) (n : Nat) : Cell :=
+  -- One whole turn is added so that it is not below zero.
+  let quarter := (Float.floor (s.yaw / (Float.pi / 2.0) + 4.5)).toNat
+  [Cell.mk 1 1 2, ⟨2, 1, 1⟩, ⟨1, 1, 0⟩, ⟨0, 1, 1⟩].getD ((quarter + n) % 4) ⟨1, 1, 2⟩
+
+/-- The keys that turn a side, as the camera sees the sides now. -/
+def Table.keys (s : Table) : List (String × Cell) :=
+  [("F", s.around 0), ("R", s.around 1), ("B", s.around 2), ("L", s.around 3), ("U", ⟨1, 2, 1⟩), ("D", ⟨1, 0, 1⟩)]
+
+/-- As a point: the middle of the cube is zero, and a cell is one unit wide. -/
+def Cell.point (c : Cell) : Vec3 := ⟨c.x.toFloat - 1.0, c.y.toFloat - 1.0, c.z.toFloat - 1.0⟩
+
+def along (v : Vec3) : Axis → Float
+  | .x => v.x
+  | .y => v.y
+  | .z => v.z
+
+/-- The cell and side of the cube at a point of the picture. -/
+def Table.pick (s : Table) (x y : Float) : Option (Cell × Cell) :=
+  let eye := s.camera.pos
+  let ray := s.camera.ray width height x y
+  let hit (side : Cell) : Option (Cell × Cell) :=
+    let n := side.point
+    if Float.le (eye.dot n) 1.5 || Float.le 0.0 (ray.dot n) then none else
+    let p := eye + ray.scale ((1.5 - eye.dot n) / ray.dot n)
+    let place (v : Float) : Nat := Nat.min 2 (Float.max 0.0 (Float.floor (v + 1.5))).toNat
+    let inside (v : Float) : Bool := Float.le (Float.abs v) 1.5001
+    if inside p.x && inside p.y && inside p.z then some (⟨place p.x, place p.y, place p.z⟩, side) else none
+  match sides.filterMap hit with
+  | [] => none
+  | found :: _ => some found
+
+/-- The turn that takes a side of a cell the way the mouse went. -/
+def Table.dragged (s : Table) (cell facing : Cell) (dx dy : Float) : Move :=
+  let p := cell.point + facing.point.scale 0.5
+  let spot (p : Vec3) : Float × Float := (s.camera.seen width height p).getD (0.0, 0.0)
+  let (x, y) := spot p
+  -- How well the mouse's way fits that of a step to that side.
+  let fits (side : Cell) : Float :=
+    let (x', y') := spot (p + side.point)
+    let long := Float.sqrt ((x' - x) * (x' - x) + (y' - y) * (y' - y))
+    if long == 0.0 then -1000000.0 else ((x' - x) * dx + (y' - y) * dy) / long
+  let ways := sides.filter (fun side => side.axis != facing.axis)
+  let way := ways.foldl (fun best side => if Float.lt (fits best) (fits side) then side else best) (ways.headD facing)
+  -- What faces `facing` moves towards `way` when the cube turns about this.
+  let about := facing.point.cross way.point
+  let axis : Axis := if about.x != 0.0 then .x else if about.y != 0.0 then .y else .z
+  { axis := axis, layer := cell.along axis, quarters := if Float.lt 0.0 (along about axis) then 1 else 3 }
+
+/-! ## One step -/
+
+/-- Two buttons in the picture: left, top, width and height. -/
+def mixButton : Float × Float × Float × Float := (24.0, 500.0, 150.0, 44.0)
+def restoreButton : Float × Float × Float × Float := (24.0, 552.0, 150.0, 34.0)
+
+def inButton (b : Float × Float × Float × Float) (x y : Float) : Bool :=
+  let (left, top, w, h) := b
+  rectsTouch x y 0.0 0.0 left top w h
+
+def look (s : Table) (dx dy : Float) : Table :=
+  let yaw := s.yaw - dx
+  let yaw := if Float.lt Float.pi yaw then yaw - 2.0 * Float.pi else if Float.lt yaw (-Float.pi) then yaw + 2.0 * Float.pi else yaw
+  { s with yaw := yaw, pitch := clamp (-1.3) 1.3 (s.pitch + dy) }
+
+/-- The mouse turns a layer, or the cube as a whole when it goes down beside the cube or with the right button. -/
+def point (i : Input) (s : Table) : Table :=
+  let (x, y) := (i.mouseX, i.mouseY)
+  let (x0, y0) := s.mouse
+  let s := { s with mouse := (x, y) }
+  if i.pressed "Mouse0" then
+    if inButton mixButton x y then s.mix
+    else if inButton restoreButton x y then s.restore
+    else match s.pick x y with
+      | some (cell, facing) => { s with grab := .side cell facing x y }
+      | none => { s with grab := .view }
+  else if i.pressed "Mouse2" then { s with grab := .view }
+  else if !i.heldAny ["Mouse0", "Mouse2"] then { s with grab := .nothing }
+  else match s.grab with
+    | .nothing => s
+    | .view => look s ((x - x0) * 0.01) ((y - y0) * 0.01)
+    | .side cell facing fromX fromY =>
+      let (dx, dy) := (x - fromX, y - fromY)
+      if Float.lt (dx * dx + dy * dy) 196.0 then s
+      else { s with grab := .nothing }.ask (s.dragged cell facing dx dy)
+
+def type (i : Input) (s : Table) : Table :=
+  let other := i.heldAny ["ShiftLeft", "ShiftRight"]
+  let s := s.keys.foldl (fun s (name, side) =>
+    if i.pressed ("Key" ++ name) then s.ask (if other then (sideTurn side).back else sideTurn side) else s) s
+  let s := if i.pressed "Space" then s.mix else if i.pressed "Enter" then s.restore else s
+  let way (less more : String) : Float := (if i.held more then 0.035 else 0.0) - (if i.held less then 0.035 else 0.0)
+  look s (way "ArrowLeft" "ArrowRight") (way "ArrowUp" "ArrowDown")
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Table) : Table := (type i (point i s)).advance
+
+end TwistCube

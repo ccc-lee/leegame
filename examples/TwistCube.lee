@@ -1,0 +1,99 @@
+-- 轉轉方塊: a 3D puzzle on leegame.
+-- Run: lee run examples/TwistCube.lee   (or: lee build -o build/TwistCube examples/TwistCube.lee && ./build/TwistCube)
+--
+-- A cube of 3 × 3 × 3 whose layers turn. Scramble it, bring every side back to one colour, or let it do that itself.
+-- Drag a sticker to turn its layer, drag beside the cube to look at it from elsewhere. The rules are in
+-- examples/TwistCube/Rules.lee.
+import Game
+import TwistCube.Rules
+
+open Game TwistCube
+
+/-! ## The picture -/
+
+def sky : Color := .rgb 40 46 58
+def honey : Color := .rgb 246 200 112
+def wood : Color := .rgb 74 54 46
+
+/-- The colours of the sides, in the order of `sides`. -/
+def colors : List Color :=
+  [.rgb 214 62 96, .rgb 240 172 48, .rgb 244 238 222, .rgb 104 178 84, .rgb 58 148 214, .rgb 134 86 200]
+
+/-- How the turning layer is turned: back to where it was at first, and then slowly less. -/
+def layerTurn (t : Shown) : Turn :=
+  let r := t.left.toFloat / t.all.toFloat
+  let r := r * r * (3.0 - 2.0 * r)
+  let quarters := if t.move.quarters == 3 then -1.0 else t.move.quarters.toFloat
+  let axis : Vec3 := match t.move.axis with
+    | .x => ⟨1.0, 0.0, 0.0⟩
+    | .y => ⟨0.0, 1.0, 0.0⟩
+    | .z => ⟨0.0, 0.0, 1.0⟩
+  .around axis (-r * quarters * Float.pi / 2.0)
+
+/-- From standing upright to lying on a side. -/
+def lying (side : Cell) : Turn :=
+  match side.axis with
+  | .x => .aroundZ (Float.pi / 2.0)
+  | .y => .none
+  | .z => .aroundX (Float.pi / 2.0)
+
+/-- Wooden blocks with round stickers. -/
+def solids (s : Table) : List Solid :=
+  let turn (c : Cell) : Turn := match s.shown with
+    | some t => if c.along t.move.axis == t.move.layer then layerTurn t else .none
+    | none => .none
+  cells.map (fun c =>
+    let t := turn c
+    { shape := .box 0.97 0.97 0.97, pos := t.apply c.point, turn := t, color := wood, rough := 0.7 }) ++
+  s.cube.map (fun k =>
+    let t := turn k.at'
+    { shape := .cylinder 0.4 0.08, pos := t.apply (k.at'.point + k.facing.point.scale 0.48), turn := t * lying k.facing
+      color := colors.getD k.color .white, rough := 0.45 })
+
+/-- The keys' letters, in the middle of the sides that one sees. -/
+def letters (s : Table) : List Draw :=
+  let camera := s.camera
+  s.keys.flatMap (fun (name, side) =>
+    let p := side.point.scale 1.54
+    let facing := (camera.pos - p).unit.dot side.point
+    if Float.lt facing 0.2 then [] else match camera.seen width height p with
+      | some (x, y) => [.text x y 22.0 .center (Color.fade (.rgb 40 30 30) (clamp 0.0 0.75 ((facing - 0.2) * 4.0))) name]
+      | none => [])
+
+def button (b : Float × Float × Float × Float) (size : Float) (c ink : Color) (name : String) : List Draw :=
+  let (x, y, w, h) := b
+  [.rect x y w h c, .text (x + w / 2.0) (y + h / 2.0) size .center ink name]
+
+def words (s : Table) : List Draw :=
+  let soft := Color.white.fade 0.75
+  let help (y : Float) (key text : String) : List Draw :=
+    [.text 640.0 y 15.0 .right honey key, .text 652.0 y 15.0 .left soft text]
+  let status := match s.mode with
+    | .scrambling => "打亂中"
+    | .restoring => s!"恢復中，還有 {s.history.length} 步"
+    | .free => if s.scrambled then s!"轉了 {s.turns} 步" else ""
+  .text 24.0 34.0 20.0 .left .white status ::
+  button mixButton 18.0 honey (.rgb 50 36 24) "打亂（空白鍵）" ++
+  button restoreButton 15.0 (Color.white.fade 0.16) .white "恢復（Enter）" ++
+  help 502.0 "拖色片" "轉一層" ++ help 526.0 "拖旁邊、方向鍵" "轉整個方塊" ++
+  help 550.0 "F B L R U D" "把那一面順時針轉" ++ help 574.0 "加 Shift" "逆時針轉" ++
+  (if s.won && s.shown.isNone then
+    [.text 400.0 44.0 34.0 .center honey "全部轉回來了", .text 400.0 82.0 17.0 .center .white s!"用了 {s.turns} 步"]
+  else [])
+
+def picture (s : Table) : Scene :=
+  let camera := s.camera
+  { camera := camera, sky := sky, fog := 40.0, shadows := 7.0
+    -- The second light comes from where one looks, so that every side shows its colours.
+    lights := [.ambient .white 0.45, .sun ⟨-0.5, -1.0, -0.35⟩ (.rgb 255 244 225) 0.4,
+      .sun (camera.target - camera.pos) .white 0.4]
+    solids := { shape := .floor 120.0 120.0, pos := ⟨0.0, -2.6, 0.0⟩, color := .rgb 78 88 104, rough := 0.9 } :: solids s
+    over := letters s ++ words s }
+
+def twistCube : Game3D Table where
+  title := "轉轉方塊"
+  init := newTable
+  update := step
+  draw := picture
+
+def main : IO Unit := twistCube.run

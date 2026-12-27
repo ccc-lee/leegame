@@ -58,18 +58,22 @@ git clone https://github.com/ccc-lee/leegui
 git clone https://github.com/ccc-lee/leegame
 cd leegame
 sh build.sh          # leegui 的原生函式庫，再把範例編到 build/
-./build/Lantern      # 2D 遊戲
-./build/PaperBoat    # 3D 遊戲
+./build/Blocks       # 落下方塊（2D）
+./build/TwistCube    # 轉轉方塊（3D）
+./build/Lantern      # 第一個 2D 遊戲
+./build/PaperBoat    # 第一個 3D 遊戲
 ```
 
-第一次 `sh build.sh` 之後，也可以用 `lee run examples/PaperBoat.lee`。執行時不用網路：three.js 放在 [three/](three)，會編進程式裡。
+第一次 `sh build.sh` 之後，也可以用 `lee run examples/TwistCube.lee`，其他範例也一樣。執行時不用網路：three.js 放在 [three/](three)，會編進程式裡。
 
 | 範例 | |
 |---|---|
 | `Lantern` | 提燈：提著燈走過夜晚，收集螢火蟲，躲開雨滴。用滑鼠、方向鍵或 WASD |
+| `Blocks` | 落下方塊：轉動落下的方塊，排滿一行就消掉。左右鍵移動，上鍵順時針轉，Z 逆時針轉，下鍵加快，空白鍵直接落到底，P 暫停，Enter 重來。每消十行就變快，一次消 `n` 行得 `n² × 100 × 速度` 分 |
 | `Bounce` | 上面第一個程式 |
 | `Bench` | 很多會動的圖形，`LEEGAME_BENCH=2000 ./build/Bench` |
 | `PaperBoat` | 紙船（3D）：夜裡在池塘上划紙船，趁蠟燭燒完之前去收水燈。用上、左、右鍵，或 W、A、D |
+| `TwistCube` | 轉轉方塊（3D）：3 × 3 × 3 的方塊。拖色片轉一層，或按 F、B、L、R、U、D（加 Shift 反轉）。拖方塊旁邊或按方向鍵，轉整個方塊。空白鍵打亂，Enter 一步一步轉回原樣 |
 | `Cube` | 上面第二個程式 |
 | `Bench3D` | 很多會動的立體，`LEEGAME_BENCH=2000 ./build/Bench3D` |
 
@@ -98,7 +102,7 @@ x 向右，y 向上，z 朝向你。角度用弧度。
 |---|---|
 | `Game3D σ` | 和 `Game σ` 一樣，但 `draw : σ → Scene` |
 | `Scene` | `camera`、`sky`（天空的顏色）、`fog`（多遠會完全隱沒在天空的顏色裡）、`lights`、`shadows`（鏡頭目標周圍多遠有影子）、`solids`、`over : List Draw`（平的，疊在最上面：分數、文字）。每一項都有預設值 |
-| `Camera` | `pos`、`target`、`view`（從上到下看到幾度） |
+| `Camera` | `pos`、`target`、`view`（從上到下看到幾度）；`c.ray width height x y` 是穿過畫面上一點（例如滑鼠）的方向，`c.seen width height p` 是場景裡一點在畫面上的位置 |
 | `Solid` | `shape`、`pos`、`turn`、`color`（用 `c.fade 0.5` 就半透明）、`rough`、`metal`、`glow` |
 | `Shape3` | `.box w h d`、`.ball r`、`.oval w h d`、`.cylinder r h`、`.cone r h`、`.pyramid w h d`、`.ring r tube`、`.floor w d` |
 | `Light` | `.ambient c power`、`.sun dir c power`（第一個太陽有影子）、`.lamp pos c power reach`（只畫離鏡頭目標最近的 16 盞） |
@@ -112,7 +116,7 @@ x 向右，y 向上，z 朝向你。角度用弧度。
 
 ```sh
 lee test             # 迴圈、輸入和畫面編碼，不開視窗
-sh tests/ui.sh       # 在真的視窗裡玩「提燈」、「紙船」、Bounce 和 Cube
+sh tests/ui.sh       # 在真的視窗裡玩「落下方塊」、「轉轉方塊」、「提燈」、「紙船」、Bounce 和 Cube
 sh tests/fps.sh      # 100 到 5000 個會動的圖形，每秒畫幾格；量的時候讓視窗留在最前面
 sh tests/fps.sh 3d   # 換成立體再量一次
 ```

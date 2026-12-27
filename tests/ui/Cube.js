@@ -10,7 +10,7 @@ const sky = leegame.dot(0.5, 0.02), [r, g, b] = leegame.seen(0, 1.5, 0);
 const shade = sum(leegame.seen(-1.25, 0, -0.6)), lit = sum(leegame.seen(1.8, 0, 1.8));
 const over = [...document.getElementById('game').getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data].some(n => n > 0);
 // The turn's y and w are the last words of `turned`; twice the angle's tangent.
-const angle = () => { const m = /turned\n(?:\S+\n){6}\S+\n(\S+)\n\S+\n(\S+)/.exec(last); return 2 * Math.atan2(m[1], m[2]); };
+const angle = () => { const m = /turned\n(?:\S+\n){3}\S+\n(\S+)\n\S+\n(\S+)/.exec(last); return 2 * Math.atan2(m[1], m[2]); };
 const turning = async () => { const a = angle(); await leeguiSleep(300); return Math.sin(angle() - a); };
 const one = await turning();
 dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', cancelable: true }));

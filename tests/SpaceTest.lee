@@ -1,8 +1,9 @@
 -- expect: camera 0 5000 10000 0 0 0 50000 sky 255 0 shadows 0 ambient 4294967295 500 lamp 1000 0 -2500 4278190335 2000 8000
--- expect: model box surface 800 0 0 color 4294967295 at 0 0 0 1000 2000 3000
--- expect: at 1000 0 0 1000 1000 1000
--- expect: model ball color 4278190335 turned 0 0 0 1000 1000 1000 0 7071 0 7071
--- expect: model ring 100 surface 800 0 1000 color 4278190208 at 0 0 0 2000 2000 2000
+-- expect: model box surface 800 0 0 color 4294967295 size 1000 2000 3000 at 0 0 0
+-- expect: size 1000 1000 1000 at 1000 0 0
+-- expect: at 2000 0 0
+-- expect: model ball color 4278190335 turned 0 0 0 0 7071 0 7071
+-- expect: model ring 100 surface 800 0 1000 color 4278190208 size 2000 2000 2000 at 0 0 0
 -- expect: over circle 100 200 300 4294967295
 -- expect: turned: z to 1 0 0, x to 0 1 0, y to 0 0 1
 -- expect: first the right one: 0 0 -1, 0 1 0
@@ -37,12 +38,13 @@ def main : IO Unit := do
       solids := [
         { shape := .box 1.0 2.0 3.0 },
         { shape := .box 1.0 1.0 1.0, pos := ⟨1.0, 0.0, 0.0⟩ },
+        { shape := .box 1.0 1.0 1.0, pos := ⟨2.0, 0.0, 0.0⟩ },
         { shape := .ball 0.5, turn := .aroundY quarter, color := red },
         { shape := .ring 2.0 0.2, color := red.fade 0.5, glow := 1.0 }]
       over := [.circle 1.0 2.0 3.0 .white] }
   let text := words (Three.encode scene)
   -- One line for the start, and one for each solid.
-  let text := text.replace " model" "\nmodel" |>.replace " at 1000" "\nat 1000" |>.replace " over" "\nover"
+  let text := text.replace " model" "\nmodel" |>.replace " size 1000 1000" "\nsize 1000 1000" |>.replace " at 2000" "\nat 2000" |>.replace " over" "\nover"
   IO.println text
   let x : Vec3 := ⟨1.0, 0.0, 0.0⟩
   let y : Vec3 := ⟨0.0, 1.0, 0.0⟩

@@ -4,8 +4,8 @@ import Game.Loop3D
 /-! # The first 3D backend: three.js in a leegui window
 
 One question and one answer for a frame, as in `Game.Canvas`. The answer is one word per line: the camera, sky and
-lights, then the solids, then `over` and the flat shapes as `Game.Canvas` writes them. Shape, surface and colour are only
-written when they differ from the solid before. The page keeps the models and materials, and draws all solids of one
+lights, then the solids, then `over` and the flat shapes as `Game.Canvas` writes them. Shape, size, surface and colour are
+only written when they differ from the solid before. The page keeps the models and materials, and draws all solids of one
 shape and surface in one go (an `InstancedMesh`), so a thousand boxes cost little more than one.
 
 `three/three.c` is three.js as one C string; `three/build.sh` makes it. -/
@@ -43,6 +43,7 @@ def light (l : Light) (rest : List String) : List String :=
 /-- What the solid before was made of. -/
 structure Last where
   model : String := ""
+  size : Vec3 := {}
   color : Nat := 0
   rough : Float := -1.0
   metal : Float := -1.0
@@ -53,14 +54,15 @@ def solids : List Solid → Last → List String → List String
   | [], _, rest => rest
   | s :: ss, last, rest =>
     let (name, size) := model s.shape
-    let now : Last := { model := name, color := s.color.rgba, rough := s.rough, metal := s.metal, glow := s.glow }
+    let now : Last := { model := name, size := size, color := s.color.rgba, rough := s.rough, metal := s.metal, glow := s.glow }
     let rest := solids ss now rest
     let t := s.turn
     let rest :=
-      if t.x == 0.0 && t.y == 0.0 && t.z == 0.0 then "at" :: vec s.pos (vec size rest)
+      if t.x == 0.0 && t.y == 0.0 && t.z == 0.0 then "at" :: vec s.pos rest
       else
         let part := Canvas.inParts 10000.0
-        "turned" :: vec s.pos (vec size (part t.x :: part t.y :: part t.z :: part t.w :: rest))
+        "turned" :: vec s.pos (part t.x :: part t.y :: part t.z :: part t.w :: rest)
+    let rest := if size == last.size then rest else "size" :: vec size rest
     let rest := if now.color == last.color then rest else "color" :: toString now.color :: rest
     let rest :=
       if now.rough == last.rough && now.metal == last.metal && now.glow == last.glow then rest
@@ -259,8 +261,9 @@ function show(picture) {
   };
   reading: while (i < words.length) {
     switch (words[i++]) {
-      case 'at': v(pos); v(size); turn.identity(); solid(); break;
-      case 'turned': v(pos); v(size); turn.set(part(), part(), part(), part()).normalize(); solid(); break;
+      case 'at': v(pos); turn.identity(); solid(); break;
+      case 'turned': v(pos); turn.set(part(), part(), part(), part()).normalize(); solid(); break;
+      case 'size': v(size); break;
       case 'color': color = hue(words[i++]); into = null; break;
       case 'surface': rough = n(); metal = n(); glow = n(); into = null; break;
       case 'model': name = words[i++]; into = null; break;

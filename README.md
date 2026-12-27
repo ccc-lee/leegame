@@ -134,6 +134,19 @@ step, the picture and the way there and back.
 | 2000 | 60.0 | 5 | 7 |
 | 5000 | 55.8 | 11 | 16 |
 
+`sh tests/fps.sh 3d` on the same kind of machine and day. Every solid moves and turns, under a sun with shadows. "Drawing"
+is until the GPU has the picture ready.
+
+| moving solids | pictures per second | Lee, half (ms) | Lee, 99% (ms) | drawing, half (ms) |
+|---|---|---|---|---|
+| 100 | 60.0 | 3 | 6 | 4 |
+| 500 | 60.0 | 5 | 9 | 5 |
+| 1000 | 58.7 | 8 | 14 | 6 |
+| 2000 | 34.9 | 16 | 29 | 9 |
+| 5000 | 14.0 | 49 | 76 | 17 |
+
+With 2000 it is mostly the text that Lee writes and the page reads, not three.js.
+
 ## Documentation
 
 [doc/roadmap.md](doc/roadmap.md) (Traditional Chinese): how the parts fit together, what a frame does, the versions to

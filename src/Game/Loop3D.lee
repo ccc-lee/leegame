@@ -16,12 +16,15 @@ structure Game3D (σ : Type) where
   /-- One step of 1/60 s. -/
   update : Game.Input → σ → σ
   draw : σ → Game.Scene
+  /-- As in `Game`. -/
+  sounds : σ → List Game.Sound := fun _ => []
+  mute : String := "KeyM"
 
 namespace Game
 
 /-- As `Backend`, for scenes. -/
 structure Backend3D where
-  run : String → Nat → Nat → (FrameIn → IO Scene) → IO Unit
+  run : String → Nat → Nat → (FrameIn → IO (Answer Scene)) → IO Unit
 
 end Game
 
@@ -36,6 +39,8 @@ def rules (g : Game3D σ) : Game σ where
   init := g.init
   update := g.update
   draw _ := []
+  sounds := g.sounds
+  mute := g.mute
 
 /-- Plays the game on a backend, from a seed. -/
 def runOn (g : Game3D σ) (b : Game.Backend3D) (seed : Nat) : IO Unit := do
@@ -44,6 +49,6 @@ def runOn (g : Game3D σ) (b : Game.Backend3D) (seed : Nat) : IO Unit := do
     let l ← loop.get
     let l := l.frame g.rules f
     loop.set l
-    return g.draw l.state
+    return { picture := g.draw l.state, sounds := l.sounds }
 
 end Game3D

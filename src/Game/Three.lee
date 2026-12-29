@@ -4,7 +4,7 @@ import Game.Loop3D
 /-! # The first 3D backend: three.js in a leegui window
 
 One question and one answer for a frame, as in `Game.Canvas`. The answer is one word per line: the camera, sky and
-lights, then the solids, then `over` and the flat shapes as `Game.Canvas` writes them. Shape, size, surface and colour are
+lights, then the solids, then `over` and the flat shapes and sounds as `Game.Canvas` writes them. Shape, size, surface and colour are
 only written when they differ from the solid before. The page keeps the models and materials, and draws all solids of one
 shape and surface in one go (an `InstancedMesh`), so a thousand boxes cost little more than one.
 
@@ -69,12 +69,12 @@ def solids : List Solid → Last → List String → List String
       else "surface" :: number s.rough :: number s.metal :: number s.glow :: rest
     if name == last.model then rest else "model" :: name :: rest
 
-def encode (s : Scene) : String :=
+def encode (s : Scene) (sounds : List Sound) : String :=
   let c := s.camera
   "\n".intercalate
     ("camera" :: vec c.pos (vec c.target (number c.view ::
       "sky" :: toString s.sky.rgba :: number s.fog :: "shadows" :: number s.shadows ::
-      s.lights.foldr light (solids s.solids {} ("over" :: s.over.foldr Canvas.lines [])))))
+      s.lights.foldr light (solids s.solids {} ("over" :: s.over.foldr Canvas.lines (sounds.foldr Canvas.soundLines []))))))
 
 /-! ## The page -/
 
@@ -327,4 +327,5 @@ def Game.three : Game.Backend3D where
   run title width height next := do
     let library ← Game.Three.library
     Game.Canvas.serve title (Game.Three.page library width height) width height fun f => do
-      return Game.Three.encode (← next f)
+      let answer ← next f
+      return Game.Three.encode answer.picture answer.sounds

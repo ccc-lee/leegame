@@ -1,0 +1,313 @@
+import Game
+import Std.Random
+
+/-! # The rules of 敲風鈴
+
+A ball bounces between a board and wind chimes that hang from a roof. Everything here is a pure function of the state and
+the keys; `examples/Chimes.lee` draws it and gives it a sound. `tests/ChimesTest.lee` plays it without a window. -/
+
+namespace Chimes
+
+open Game
+
+/-! ## The chimes -/
+
+/-- What a chime is made of. -/
+inductive Stuff where
+  /-- Breaks at the first hit. -/
+  | glass
+  /-- Breaks at the second. -/
+  | bronze
+  /-- Never breaks. -/
+  | stone
+  deriving BEq, Repr
+
+structure Chime where
+  column : Nat
+  row : Nat
+  stuff : Stuff
+  /-- A bronze one that was hit once. -/
+  cracked : Bool := false
+  /-- Steps for which it still swings after a hit. -/
+  swing : Nat := 0
+  deriving BEq, Repr
+
+/-- `g`lass, `b`ronze and `s`tone. -/
+def levels : List (List String) := [
+  [ "............",
+    ".gggggggggg.",
+    "..gggggggg..",
+    "...gggggg...",
+    "....gggg....",
+    ".....gg....." ],
+  [ "gg.gg..gg.gg",
+    "gg.gg..gg.gg",
+    "bb.bb..bb.bb",
+    "gg.gg..gg.gg",
+    "gg.gg..gg.gg" ],
+  [ "....gggg....",
+    "..ggbbbbgg..",
+    ".ggb....bgg.",
+    ".ggb.gg.bgg.",
+    "..ggb..bgg..",
+    "s..gggggg..s" ],
+  [ "gbgbgbgbgbgb",
+    ".g.g.g.g.g.g",
+    "gg.ss..ss.gg",
+    "gg.gg..gg.gg",
+    "b.gg.gg.gg.b",
+    ".gg..gg..gg." ],
+  [ "bbbbbbbbbbbb",
+    "gggggggggggg",
+    "s.gg.ss.gg.s",
+    "gggg.gg.gggg",
+    "bb.gggggg.bb",
+    "g.s.g..g.s.g",
+    "....gggg...." ] ]
+
+def chimesOf (rows : List String) : List Chime :=
+  rows.enum.flatMap (fun (r, row) => row.toList.enum.filterMap (fun (c, l) =>
+    let chime (s : Stuff) : Option Chime := some { column := c, row := r, stuff := s }
+    if l == 'g' then chime .glass else if l == 'b' then chime .bronze else if l == 's' then chime .stone else none))
+
+/-- Between two chimes, across and down. -/
+def stepX : Float := 62.0
+def stepY : Float := 31.0
+
+/-- The size of a chime. -/
+def chimeW : Float := 54.0
+def chimeH : Float := 18.0
+
+def Chime.x (c : Chime) : Float := 32.0 + stepX * c.column.toFloat
+def Chime.y (c : Chime) : Float := 84.0 + stepY * c.row.toFloat
+
+/-! ## The game -/
+
+structure Ball where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+
+/-- What a paper strip that falls from a broken chime does when the board catches it. -/
+inductive Gift where
+  /-- The board gets wider for a while. -/
+  | wide
+  /-- Each ball becomes three. -/
+  | three
+  /-- The balls get slower. -/
+  | slow
+  /-- One more ball in reserve. -/
+  | life
+  deriving BEq, Repr
+
+structure Strip where
+  gift : Gift
+  x : Float
+  y : Float
+
+/-- What happened in a step, for the sounds and the sparks. -/
+inductive News where
+  | hit (c : Chime) (broke : Bool)
+  | board
+  | wall
+  | caught (g : Gift)
+  | lost
+  | cleared
+  | over
+  deriving BEq, Repr
+
+structure Play where
+  dice : Random.Pcg
+  level : Nat := 0
+  chimes : List Chime := []
+  /-- The middle of the board. -/
+  board : Float := 400.0
+  mouse : Float := 400.0
+  /-- The board has the ball until it is let go. -/
+  held : Bool := true
+  balls : List Ball := []
+  /-- How far a ball goes in a step. -/
+  speed : Float := 5.0
+  /-- Steps for which the board is still wide. -/
+  wide : Nat := 0
+  strips : List Strip := []
+  /-- Balls in reserve. -/
+  lives : Nat := 3
+  score : Nat := 0
+  best : Nat := 0
+  /-- Hits since the board had a ball: each one counts more. -/
+  chain : Nat := 0
+  /-- Steps until the next level starts. -/
+  rest : Nat := 0
+  paused : Bool := false
+  over : Bool := false
+  won : Bool := false
+  news : List News := []
+  steps : Nat := 0
+
+def W : Float := 800.0
+def H : Float := 600.0
+
+/-- The edges of the field. -/
+def left : Float := 20.0
+def right : Float := W - 20.0
+def roof : Float := 58.0
+
+def radius : Float := 8.0
+def boardY : Float := 556.0
+def boardH : Float := 14.0
+
+def Play.boardW (s : Play) : Float := if s.wide > 0 then 170.0 else 112.0
+
+def fastest : Float := 9.0
+
+/-- The board with a ball on it, and the chimes of a level. -/
+def start (s : Play) (level : Nat) : Play :=
+  { s with level := level, chimes := chimesOf (levels.getD level []), held := true, balls := [], strips := [], chain := 0,
+           wide := 0, rest := 0, speed := 5.0 + 0.35 * level.toFloat }
+
+def newPlay (dice : Random.Pcg) (best : Nat) : Play := start { dice := dice, best := best } 0
+
+/-- A way up: 0.0 is straight, -1.0 far to the left and 1.0 far to the right. -/
+def upward (speed lean : Float) : Float × Float :=
+  let a := clamp (-1.0) 1.0 lean * 1.05
+  (speed * Float.sin a, -speed * Float.cos a)
+
+/-- Mouse and keys move the board. -/
+def slide (i : Input) (s : Play) : Play :=
+  let toLeft := if i.heldAny ["ArrowLeft", "KeyA"] then 9.0 else 0.0
+  let toRight := if i.heldAny ["ArrowRight", "KeyD"] then 9.0 else 0.0
+  let x := if i.mouseX == s.mouse then s.board + toRight - toLeft else i.mouseX
+  let half := s.boardW / 2.0
+  { s with board := clamp (left + half) (right - half) x, mouse := i.mouseX }
+
+def letGo (i : Input) (s : Play) : Play :=
+  if s.held && i.pressedAny ["Space", "ArrowUp", "KeyW", "Mouse0"] then
+    let (r, dice) := s.dice.float
+    let (dx, dy) := upward s.speed (r - 0.5)
+    { s with dice := dice, held := false, balls := [{ x := s.board, y := boardY - radius, dx := dx, dy := dy }] }
+  else s
+
+/-- A ball that moves almost level would take forever. -/
+def steep (speed : Float) (b : Ball) : Ball :=
+  let least := 0.25 * speed
+  if Float.le least (Float.abs b.dy) then b else
+  let dy := if Float.lt b.dy 0.0 then -least else least
+  let dx := Float.sqrt (speed * speed - least * least)
+  { b with dx := if Float.lt b.dx 0.0 then -dx else dx, dy := dy }
+
+/-- What a chime that breaks may leave: one in eight a strip. -/
+def leave (c : Chime) (s : Play) : Play :=
+  let (n, dice) := s.dice.below 8
+  let (k, dice) := dice.below 10
+  let gift : Gift := if k < 4 then .wide else if k < 7 then .three else if k < 9 then .slow else .life
+  let s := { s with dice := dice }
+  if n == 0 then { s with strips := { gift := gift, x := c.x + chimeW / 2.0, y := c.y + chimeH } :: s.strips } else s
+
+/-- The first chime a ball touches turns it back, and is hit. -/
+def ring (b : Ball) (s : Play) : Ball × Play :=
+  match s.chimes.find? (fun c => circleTouchesRect b.x b.y radius c.x c.y chimeW chimeH) with
+  | none => (b, s)
+  | some c =>
+    let ox := b.x - clamp c.x (c.x + chimeW) b.x
+    let oy := b.y - clamp c.y (c.y + chimeH) b.y
+    let away (o d : Float) : Float := if Float.lt o 0.0 then -Float.abs d else Float.abs d
+    let b :=
+      if Float.lt (Float.abs oy) (Float.abs ox) then { b with dx := away ox b.dx }
+      else { b with dy := if oy == 0.0 then -b.dy else away oy b.dy }
+    let same (d : Chime) : Bool := d.column == c.column && d.row == c.row
+    let chain := s.chain + 1
+    let score := s.score + (if c.stuff == .stone then 0 else 10 * Nat.min chain 10)
+    let s := { s with score := score, best := Nat.max s.best score, chain := chain }
+    if c.stuff == .glass || c.cracked then
+      let s := { s with chimes := s.chimes.filter (fun d => !same d), news := .hit c true :: s.news }
+      (b, leave c s)
+    else
+      let after := { c with cracked := c.stuff == .bronze, swing := 40 }
+      (b, { s with chimes := s.chimes.map (fun d => if same d then after else d), news := .hit c false :: s.news })
+
+def walls (b : Ball) (s : Play) : Ball × Play :=
+  let hit := Float.lt b.x (left + radius) || Float.lt (right - radius) b.x || Float.lt b.y (roof + radius)
+  if !hit then (b, s) else
+  ({ b with dx := (if Float.lt b.x (left + radius) then Float.abs b.dx
+              else if Float.lt (right - radius) b.x then -Float.abs b.dx else b.dx),
+            dy := if Float.lt b.y (roof + radius) then Float.abs b.dy else b.dy,
+            x := clamp (left + radius) (right - radius) b.x, y := Float.max (roof + radius) b.y },
+    { s with news := .wall :: s.news })
+
+/-- The board sends a ball back up: to the left from its left part, to the right from its right part. -/
+def bounce (b : Ball) (s : Play) : Ball × Play :=
+  let w := s.boardW
+  if Float.lt 0.0 b.dy && circleTouchesRect b.x b.y radius (s.board - w / 2.0) boardY w boardH then
+    let speed := Float.min fastest (s.speed + 0.05)
+    let (dx, dy) := upward speed ((b.x - s.board) / (w / 2.0))
+    ({ b with dx := dx, dy := dy, y := boardY - radius }, { s with speed := speed, chain := 0, news := .board :: s.news })
+  else (b, s)
+
+/-- A ball after a step, or nothing when it fell. It goes in two halves, so that it does not jump over a corner. -/
+def fly (b : Ball) (s : Play) : Option Ball × Play :=
+  let half (b : Ball) (s : Play) : Ball × Play :=
+    let b := { b with x := b.x + b.dx / 2.0, y := b.y + b.dy / 2.0 }
+    let (b, s) := ring b s
+    let (b, s) := walls b s
+    let (b, s) := bounce b s
+    (steep s.speed b, s)
+  let (b, s) := half b s
+  let (b, s) := half b s
+  (if Float.lt (H + radius) b.y then none else some b, s)
+
+def flyAll (s : Play) : Play :=
+  let (balls, s) := s.balls.foldr (fun b (acc : List Ball × Play) =>
+    let (b, s) := fly b acc.2
+    (match b with | some b => b :: acc.1 | none => acc.1, s)) ([], s)
+  { s with balls := balls }
+
+/-- The balls with another speed. -/
+def atSpeed (speed : Float) (s : Play) : Play :=
+  { s with speed := speed, balls := s.balls.map (fun b =>
+      let k := speed / Float.max 0.1 (Float.sqrt (b.dx * b.dx + b.dy * b.dy))
+      { b with dx := b.dx * k, dy := b.dy * k }) }
+
+def take (g : Gift) (s : Play) : Play :=
+  let s := { s with news := .caught g :: s.news }
+  match g with
+  | .wide => { s with wide := 1200 }
+  | .slow => atSpeed (Float.max 4.5 (s.speed - 1.5)) s
+  | .life => { s with lives := Nat.min 5 (s.lives + 1) }
+  | .three =>
+    if s.balls.length > 6 then s else
+    { s with balls := s.balls.flatMap (fun b =>
+        let lean (a : Float) : Ball := steep s.speed
+          { b with dx := b.dx * Float.cos a - b.dy * Float.sin a, dy := b.dx * Float.sin a + b.dy * Float.cos a }
+        [b, lean 0.4, lean (-0.4)]) }
+
+def fall (s : Play) : Play :=
+  let w := s.boardW
+  let strips := s.strips.map (fun t => { t with y := t.y + 2.4 })
+  let (got, rest) := strips.partition (fun t => rectsTouch (t.x - 13.0) (t.y - 13.0) 26.0 26.0 (s.board - w / 2.0) boardY w boardH)
+  got.foldl (fun s t => take t.gift s) { s with strips := rest.filter (fun t => Float.lt t.y (H + 20.0)) }
+
+/-- Is the level done, or the last ball gone? Stone chimes may stay. -/
+def judge (s : Play) : Play :=
+  if s.chimes.all (fun c => c.stuff == .stone) then
+    { s with rest := 100, news := .cleared :: s.news, strips := [], won := s.level + 1 == levels.length }
+  else if s.held || !s.balls.isEmpty then s
+  else if s.lives == 0 then { s with over := true, news := .over :: s.news }
+  else { s with lives := s.lives - 1, held := true, strips := [], chain := 0, wide := 0,
+                speed := 5.0 + 0.35 * s.level.toFloat, news := .lost :: s.news }
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Play) : Play :=
+  let s := { s with news := [], steps := s.steps + 1 }
+  let again := i.pressed "Enter"
+  if s.over || (s.won && s.rest ≤ 1) then if again then newPlay s.dice s.best else { s with rest := 0 }
+  else if i.pressed "KeyP" then { s with paused := !s.paused }
+  else if s.paused then if again then newPlay s.dice s.best else s
+  else if s.rest > 1 then { s with rest := s.rest - 1 }
+  else if s.rest == 1 then start s (s.level + 1)
+  else
+    let s := { s with wide := s.wide - 1, chimes := s.chimes.map (fun c => { c with swing := c.swing - 1 }) }
+    judge (fall (flyAll (letGo i (slide i s))))
+
+end Chimes

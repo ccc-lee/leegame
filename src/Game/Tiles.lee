@@ -1,0 +1,101 @@
+import Game.Shape
+import Game.View
+
+/-! # A world made of squares
+
+A map is text, a letter for each square, and the game decides what the letters mean. `Tiles.move` moves something
+through it that stops at walls and floors. -/
+
+namespace Game
+
+structure Tiles where
+  /-- From top to bottom, each from left to right. -/
+  rows : Array (Array Char)
+  /-- The side of a square. -/
+  side : Float
+
+/-- A rectangle by its top left corner, and how far it moves in a step. -/
+structure Body where
+  x : Float
+  y : Float
+  w : Float
+  h : Float
+  dx : Float := 0.0
+  dy : Float := 0.0
+
+/-- What stopped a body. -/
+structure Stops where
+  left : Bool := false
+  right : Bool := false
+  up : Bool := false
+  down : Bool := false
+  deriving BEq, Repr
+
+namespace Tiles
+
+def read (side : Float) (rows : List String) : Tiles :=
+  { rows := (rows.map (fun r => r.toList.toArray)).toArray, side := side }
+
+def columns (t : Tiles) : Nat := t.rows.foldl (fun n r => Nat.max n r.size) 0
+
+/-- The size of the map in the world's coordinates. -/
+def width (t : Tiles) : Float := t.side * t.columns.toFloat
+def height (t : Tiles) : Float := t.side * t.rows.size.toFloat
+
+/-- The letter in a column and row; outside of the map, a space. -/
+def get (t : Tiles) (column row : Nat) : Char := (t.rows.getD row #[]).getD column ' '
+
+def set (t : Tiles) (column row : Nat) (c : Char) : Tiles :=
+  { t with rows := t.rows.modify row (fun r => if column < r.size then r.set! column c else r) }
+
+/-- The squares from `low` to `high` along one side of the map; below 0.0 there are none. -/
+def span (t : Tiles) (low high : Float) : List Nat :=
+  if Float.lt high 0.0 then [] else
+  let first := (Float.floor (Float.max 0.0 low / t.side)).toNat
+  let last := (Float.floor (high / t.side)).toNat
+  (List.range (last + 1 - first)).map (· + first)
+
+/-- The squares under a rectangle: column, row and letter. -/
+def under (t : Tiles) (x y w h : Float) : List (Nat × Nat × Char) :=
+  let columns := t.span x (x + w)
+  (t.span y (y + h)).flatMap (fun r => columns.map (fun c => (c, r, t.get c r)))
+
+/-- Every square with one of these letters. -/
+def all (t : Tiles) (p : Char → Bool) : List (Nat × Nat × Char) :=
+  t.rows.toList.enum.flatMap (fun (r, row) =>
+    row.toList.enum.filterMap (fun (c, l) => if p l then some (c, r, l) else none))
+
+/-- A body only touches a square that it is more than this far in. -/
+def slack : Float := 0.01
+
+/-- The body after a step: first across, then up or down. It stops at squares that are a `wall`, and when it falls also at
+those that are a `ledge`, which one can jump through from below. It must not move more than a square in a step. -/
+def move (t : Tiles) (wall : Char → Bool) (ledge : Char → Bool) (b : Body) : Body × Stops :=
+  let side := t.side
+  let hits (x y w h : Float) (p : Char → Bool) : Option (Nat × Nat × Char) :=
+    (t.under (x + slack) (y + slack) (w - 2.0 * slack) (h - 2.0 * slack)).find? (fun s => p s.2.2)
+  let x := b.x + b.dx
+  let (x, left, right) := match hits x b.y b.w b.h wall with
+    | none => (x, false, false)
+    | some (c, _, _) =>
+      if Float.lt 0.0 b.dx then (side * c.toFloat - b.w, false, true)
+      else if Float.lt b.dx 0.0 then (side * (c + 1).toFloat, true, false)
+      else (x, false, false)
+  let y := b.y + b.dy
+  -- The top of the ledge that the feet have gone through in this step.
+  let landing : Option Float :=
+    if Float.le b.dy 0.0 then none else
+    ((t.under (x + slack) (b.y + b.h) (b.w - 2.0 * slack) b.dy).find? (fun s =>
+      ledge s.2.2 && Float.le (b.y + b.h) (side * s.2.1.toFloat + slack))).map (fun s => side * s.2.1.toFloat - b.h)
+  let (y, up, down) := match hits x y b.w b.h wall, landing with
+    | some (_, r, _), _ =>
+      if Float.lt 0.0 b.dy then (side * r.toFloat - b.h, false, true)
+      else if Float.lt b.dy 0.0 then (side * (r + 1).toFloat, true, false)
+      else (y, false, false)
+    | none, some top => (top, false, true)
+    | none, none => (y, false, false)
+  ({ b with x := x, y := y, dx := if left || right then 0.0 else b.dx, dy := if up || down then 0.0 else b.dy },
+    { left := left, right := right, up := up, down := down })
+
+end Tiles
+end Game

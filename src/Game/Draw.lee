@@ -19,6 +19,13 @@ def rgb (r g b : Nat) : Color := ⟨((r % 256 * 256 + g % 256) * 256 + b % 256) 
 def fade (c : Color) (alpha : Float) : Color :=
   ⟨c.rgba / 256 * 256 + (Float.round (Float.max 0.0 (Float.min 1.0 alpha) * 255.0)).toNat⟩
 
+/-- From this colour (at 0.0) to another (at 1.0). -/
+def mix (c d : Color) (t : Float) : Color :=
+  let t := Float.max 0.0 (Float.min 1.0 t)
+  let part (shift : Nat) : Nat :=
+    (Float.round ((c.rgba / shift % 256).toFloat * (1.0 - t) + (d.rgba / shift % 256).toFloat * t)).toNat * shift
+  ⟨part 16777216 + part 65536 + part 256 + part 1⟩
+
 def black : Color := rgb 0 0 0
 def white : Color := rgb 255 255 255
 
@@ -39,6 +46,12 @@ inductive Draw where
   /-- `x`, `y` is the centre. -/
   | circle (x y r : Float) (c : Color)
   | line (x1 y1 x2 y2 width : Float) (c : Color)
+  /-- Filled, from corner to corner and back to the first. -/
+  | polygon (corners : List (Float × Float)) (c : Color)
+  /-- A rectangle with round corners of radius `r`. -/
+  | round (x y w h r : Float) (c : Color)
+  /-- A rectangle that goes from one colour at its top to another at its bottom. -/
+  | gradient (x y w h : Float) (top bottom : Color)
   /-- One line of text; `y` is its middle. -/
   | text (x y size : Float) (align : Align) (c : Color) (s : String)
 

@@ -79,6 +79,9 @@ def apply (t : Turn) (v : Vec3) : Vec3 :=
   let c := (q.cross v).scale 2.0
   v + c.scale t.w + q.cross c
 
+/-- The turn that takes everything back. -/
+def back (t : Turn) : Turn := { w := t.w, x := -t.x, y := -t.y, z := -t.z }
+
 end Turn
 
 /-- The shape of a solid. Its `pos` is the middle. -/
@@ -113,6 +116,44 @@ structure Solid where
   /-- How much it shines by itself, in its own colour: 1.0 shows the whole colour in the dark. Then it throws no shadow.
   It does not light other things; that is what `Light.lamp` is for. -/
   glow : Float := 0.0
+
+/-- The shortest way out of a box around the zero point for a ball at `p` of radius `r`; `half` is half the box's size. -/
+def outOfBox (half p : Vec3) (r : Float) : Option Vec3 :=
+  let inside (h x : Float) := Float.max (-h) (Float.min h x)
+  let away := p - ⟨inside half.x p.x, inside half.y p.y, inside half.z p.z⟩
+  let far := away.length
+  if Float.le r far then none
+  else if Float.lt 0.000001 far then some (away.scale ((r - far) / far))
+  else
+    -- Its middle is in the box: out through the nearest side.
+    let side (x : Float) := if Float.lt x 0.0 then -1.0 else 1.0
+    let x := half.x - Float.abs p.x
+    let y := half.y - Float.abs p.y
+    let z := half.z - Float.abs p.z
+    if Float.le y x && Float.le y z then some ⟨0.0, (y + r) * side p.y, 0.0⟩
+    else if Float.le x z then some ⟨(x + r) * side p.x, 0.0, 0.0⟩
+    else some ⟨0.0, 0.0, (z + r) * side p.z⟩
+
+/-- The shortest way out of the solid for a ball at `p` of radius `r`, when they touch: at right angles to the surface, as
+long as the ball is in it. Only boxes, floors, balls and cylinders have a surface here; nothing touches the others. -/
+def Solid.push (s : Solid) (p : Vec3) (r : Float) : Option Vec3 :=
+  let own := s.turn.back.apply (p - s.pos)
+  let out (half : Vec3) := (outOfBox half own r).map s.turn.apply
+  match s.shape with
+  | .box w h d => out ⟨w / 2.0, h / 2.0, d / 2.0⟩
+  | .floor w d => out ⟨w / 2.0, 0.0, d / 2.0⟩
+  | .ball r' =>
+    let far := own.length
+    if Float.le (r + r') far then none
+    else if far == 0.0 then some ⟨0.0, r + r', 0.0⟩
+    else some ((p - s.pos).scale ((r + r' - far) / far))
+  | .cylinder r' h =>
+    -- Seen from its axis it is a box: the way from the axis, and the height.
+    let far := Float.sqrt (own.x * own.x + own.z * own.z)
+    (outOfBox ⟨r', h / 2.0, 1000.0⟩ ⟨far, own.y, 0.0⟩ r).map (fun v =>
+      let k := if far == 0.0 then 0.0 else v.x / far
+      s.turn.apply ⟨if far == 0.0 then v.x else own.x * k, v.y, own.z * k⟩)
+  | _ => none
 
 /-- A `power` of 1.0 shows a surface that faces the light in its whole colour. -/
 inductive Light where

@@ -1,7 +1,10 @@
 import Game.Draw
 import Game.Input
+import Game.Sound
 import Game.Loop
 import Game.Shape
+import Game.View
+import Game.Tiles
 import Game.Canvas
 import Game.Space
 import Game.Loop3D
@@ -10,7 +13,8 @@ import Game.Three
 /-! # leegame: 2D and 3D games in Lee
 
 A game is three pure functions: `init` (from a random seed), `update` (one step of 1/60 s) and `draw` (a list of
-shapes). `Game.run` opens a window and plays it. A `Game3D` draws a `Scene` instead. See `doc/roadmap.md` for how the parts fit together. -/
+shapes), and a fourth, `sounds`, if it is to be heard. `Game.run` opens a window and plays it. A `Game3D` draws a `Scene`
+instead. See `doc/roadmap.md` for how the parts fit together. -/
 
 /-- Opens the window and plays the game until the window is closed. -/
 def Game.run {σ : Type} (g : Game σ) : IO Unit := do

@@ -1,0 +1,65 @@
+-- expect: the view: 1 of 3 shapes, circle 40000 30000 1000 255, the mouse there 1000 500
+-- expect: twice as large: circle 40000 30000 2000 255, near the edge 400 300, in the middle of a small world 100 50
+-- expect: outside are none of 7, inside are 7
+-- expect: the map: 6 columns, 4 rows, letters # o, outside true, all # 10, under a body [(1, 1), (2, 1), (1, 2), (2, 2)]
+-- expect: falls: onto the floor at 20 down, against the ceiling at 10 up, free at 13
+-- expect: across: to the wall at 40 right, back to 10 left
+-- expect: a ledge: from above 10 down, from below 12, from its side 14
+import Game
+
+open Game
+
+def n (x : Float) : String := Canvas.inParts 1.0 x
+
+def words (ds : List Draw) : String := (Canvas.encode ds []).replace "\n" " "
+
+def small : Tiles := .read 10.0 [
+  "######",
+  "#   o#",
+  "#    #",
+  "######"]
+
+def ledges : Tiles := .read 10.0 [
+  "      ",
+  "      ",
+  " ==== ",
+  "      "]
+
+def said (s : Stops) : String :=
+  (if s.left then " left" else "") ++ (if s.right then " right" else "") ++ (if s.up then " up" else "") ++
+    (if s.down then " down" else "")
+
+def main : IO Unit := do
+  let world : List Draw := [.circle 1000.0 500.0 10.0 .black, .rect 0.0 0.0 10.0 10.0 .black, .text 1000.0 5000.0 20.0 .left .black "far"]
+  let v : View := { x := 1000.0, y := 500.0 }
+  let seen := v.look 800.0 600.0 world
+  let mouse := v.place 800.0 600.0 400.0 300.0
+  IO.println s!"the view: {seen.length} of 3 shapes, {words seen}, the mouse there {n mouse.1} {n mouse.2}"
+  let edge := View.within { x := 10.0, y := 0.0 } 800.0 600.0 5000.0 5000.0
+  let tiny := v.within 800.0 600.0 200.0 100.0
+  IO.println s!"twice as large: {words ({ v with zoom := 2.0 }.look 800.0 600.0 world)}, near the edge {n edge.x} {n edge.y}, in the middle of a small world {n tiny.x} {n tiny.y}"
+  let kinds (x : Float) : List Draw := [.rect x 0.0 10.0 10.0 .black, .circle (x + 5.0) 5.0 5.0 .black, .line x 0.0 (x + 10.0) 10.0 1.0 .black,
+    .polygon [(x, 0.0), (x + 10.0, 0.0), (x, 10.0)] .black, .round x 0.0 10.0 10.0 2.0 .black, .gradient x 0.0 10.0 10.0 .black .white,
+    .text x 5.0 10.0 .left .black "a"]
+  let inside (x : Float) : Nat := ((kinds x).filter (Draw.inside 800.0 600.0)).length
+  let none' := inside (-50.0) + inside 850.0
+  IO.println s!"outside are {if none' == 0 then "none" else toString none'} of 7, inside are {inside (-5.0)}"
+
+  let squares := (small.under 12.0 12.0 10.0 10.0).map (fun s => (s.1, s.2.1))
+  IO.println s!"the map: {small.columns} columns, {small.rows.size} rows, letters {small.get 0 1} {small.get 4 1}, outside {small.get 9 9 == ' '}, all # {(small.all (· == '#')).length - 6}, under a body {squares}"
+  let wall (c : Char) : Bool := c == '#'
+  let no (_ : Char) : Bool := false
+  let go (t : Tiles) (ledge : Char → Bool) (x y dx dy : Float) : Body × Stops :=
+    t.move wall ledge { x := x, y := y, w := 10.0, h := 10.0, dx := dx, dy := dy }
+  let (a, sa) := go small no 15.0 17.0 0.0 6.0
+  let (b, sb) := go small no 15.0 12.0 0.0 (-6.0)
+  let (c, _) := go small no 15.0 11.0 0.0 2.0
+  IO.println s!"falls: onto the floor at {n a.y}{said sa}, against the ceiling at {n b.y}{said sb}, free at {n c.y}"
+  let (a, sa) := go small no 37.0 15.0 6.0 0.0
+  let (b, sb) := go small no 12.0 15.0 (-6.0) 0.0
+  IO.println s!"across: to the wall at {n a.x}{said sa}, back to {n b.x}{said sb}"
+  let ledge (c : Char) : Bool := c == '='
+  let (a, sa) := go ledges ledge 15.0 8.0 0.0 5.0
+  let (b, sb) := go ledges ledge 15.0 16.0 0.0 (-4.0)
+  let (c, sc) := go ledges ledge 0.0 12.0 2.0 2.0
+  IO.println s!"a ledge: from above {n a.y}{said sa}, from below {n b.y}{said sb}, from its side {n c.y}{said sc}"

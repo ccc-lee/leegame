@@ -5,7 +5,7 @@ import Game.Loop
 
 The page asks for each frame: `leeCall('frame', "TIME MOUSEX MOUSEY +KEY -KEY …")`, with the time in microseconds and
 the mouse in tenths. The answer is the whole picture in one string, one word per line: the kind of a shape, then its
-numbers in hundredths, its colour and its text. While an answer is on its way no other frame is asked for, so nothing
+numbers in hundredths, its colour and its text. After the shapes come the sounds that start now. While an answer is on its way no other frame is asked for, so nothing
 piles up when Lee is slower than the screen. -/
 
 namespace Game.Canvas
@@ -33,10 +33,30 @@ def lines (d : Draw) (rest : List String) : List String :=
   | .circle x y r c => "circle" :: number x :: number y :: number r :: toString c.rgba :: rest
   | .line x1 y1 x2 y2 w c =>
     "line" :: number x1 :: number y1 :: number x2 :: number y2 :: number w :: toString c.rgba :: rest
+  | .polygon ps c =>
+    "polygon" :: toString ps.length :: ps.foldr (fun p rest => number p.1 :: number p.2 :: rest) (toString c.rgba :: rest)
+  | .round x y w h r c =>
+    "round" :: number x :: number y :: number w :: number h :: number r :: toString c.rgba :: rest
+  | .gradient x y w h c d =>
+    "gradient" :: number x :: number y :: number w :: number h :: toString c.rgba :: toString d.rgba :: rest
   | .text x y size a c s =>
     "text" :: number x :: number y :: number size :: alignName a :: toString c.rgba :: s.replace "\n" " " :: rest
 
-def encode (ds : List Draw) : String := "\n".intercalate (ds.foldr lines [])
+def waveName : Wave → String
+  | .sine => "sine"
+  | .triangle => "triangle"
+  | .square => "square"
+  | .saw => "sawtooth"
+  | .noise => "noise"
+
+/-- A sound's lines: its pitches in hundredths, the rest in thousandths. -/
+def soundLines (s : Sound) (rest : List String) : List String :=
+  let part := inParts 1000.0
+  "sound" :: waveName s.wave :: number s.pitch :: number (s.slide.getD s.pitch) :: part s.length :: part s.volume ::
+    part s.delay :: rest
+
+def encode (ds : List Draw) (sounds : List Sound) : String :=
+  "\n".intercalate (ds.foldr lines (sounds.foldr soundLines []))
 
 /-! ## The frame as text -/
 
@@ -56,8 +76,8 @@ def frameIn (s : String) : Option FrameIn :=
 
 /-! ## The page -/
 
-/-- What both backends' pages share: the size, keys and the mouse, and `paint(words, i)`, which draws the shapes from word
-`i` on. `pen` is JavaScript for how to get the canvas' context. -/
+/-- What both backends' pages share: the size, keys and the mouse, sounds, and `paint(words, i)`, which draws the shapes
+and plays the sounds from word `i` on. `pen` is JavaScript for how to get the canvas' context. -/
 def script (width height : Nat) (pen : String) : String := GUI.leeCallScript ++ s!"
 const W = {width}, H = {height};
 const canvas = document.getElementById('game'), pen = {pen};
@@ -88,6 +108,52 @@ addEventListener('mousemove', point);
 addEventListener('mousedown', e => { point(e); key('Mouse' + e.button, true); });
 addEventListener('mouseup', e => { point(e); key('Mouse' + e.button, false); });
 addEventListener('contextmenu', e => e.preventDefault());
+
+// The system lets a page make sounds only after a key or a click; what comes before is not heard.
+let speaker = null, hiss = null, playing = 0;
+const MOST_SOUNDS = 48;
+function listen() {
+  if (!speaker) {
+    speaker = new AudioContext();
+    // Many sounds at once get softer instead of crackling.
+    speaker.out = speaker.createDynamicsCompressor();
+    speaker.out.connect(speaker.destination);
+  }
+  if (speaker.state !== 'running') speaker.resume();
+}
+addEventListener('keydown', listen);
+addEventListener('mousedown', listen);
+// One sound, which starts at `start`. `room` is an AudioContext, or an OfflineAudioContext in the tests.
+function sound(room, out, { wave, from, to, length, volume }, start) {
+  const end = start + length, loud = room.createGain();
+  let source, pitch, into = loud;
+  if (wave === 'noise') {
+    if (!hiss) {
+      hiss = new AudioBuffer({ length: 48000, sampleRate: 48000 });
+      const dots = hiss.getChannelData(0);
+      for (let i = 0; i < dots.length; i++) dots[i] = Math.random() * 2 - 1;
+    }
+    source = room.createBufferSource(); source.buffer = hiss; source.loop = true;
+    into = room.createBiquadFilter(); into.connect(loud);
+    pitch = into.frequency;
+  } else {
+    source = room.createOscillator(); source.type = wave;
+    pitch = source.frequency;
+  }
+  pitch.setValueAtTime(Math.max(1, from), start);
+  pitch.exponentialRampToValueAtTime(Math.max(1, to), end);
+  loud.gain.setValueAtTime(0, start);
+  loud.gain.linearRampToValueAtTime(volume, start + Math.min(0.005, length / 4));
+  loud.gain.exponentialRampToValueAtTime(Math.max(volume, 0.001) / 1000, end);
+  source.connect(into); loud.connect(out);
+  source.start(start); source.stop(end);
+  return source;
+}
+function play(s, delay) {
+  if (speaker?.state !== 'running' || playing >= MOST_SOUNDS) return;
+  playing++;
+  sound(speaker, speaker.out, s, speaker.currentTime + delay).onended = () => playing--;
+}
 
 // As large as the window allows, in the screen's own pixels.
 function fit() {
@@ -124,6 +190,29 @@ function paint(words, i) {
         const x1 = n(), y1 = n(), x2 = n(), y2 = n();
         pen.lineWidth = n(); pen.strokeStyle = color(words[i++]);
         pen.beginPath(); pen.moveTo(x1, y1); pen.lineTo(x2, y2); pen.stroke();
+        break;
+      }
+      case 'polygon': {
+        pen.beginPath();
+        for (let left = Number(words[i++]); left > 0; left--) pen.lineTo(n(), n());
+        pen.fillStyle = color(words[i++]); pen.fill();
+        break;
+      }
+      case 'round': {
+        const x = n(), y = n(), w = n(), h = n(), r = n();
+        pen.fillStyle = color(words[i++]);
+        pen.beginPath(); pen.roundRect(x, y, Math.max(0, w), Math.max(0, h), Math.max(0, r)); pen.fill();
+        break;
+      }
+      case 'gradient': {
+        const x = n(), y = n(), w = n(), h = n(), fill = pen.createLinearGradient(0, y, 0, y + h);
+        fill.addColorStop(0, color(words[i++])); fill.addColorStop(1, color(words[i++]));
+        pen.fillStyle = fill; pen.fillRect(x, y, w, h);
+        break;
+      }
+      case 'sound': {
+        const s = { wave: words[i++], from: n(), to: n(), length: n() / 10, volume: n() / 10 };
+        play(s, n() / 10);
         break;
       }
       case 'text': {
@@ -192,4 +281,5 @@ end Game.Canvas
 def Game.canvas : Game.Backend where
   run title width height next :=
     Game.Canvas.serve title (Game.Canvas.page width height) width height fun f => do
-      return Game.Canvas.encode (← next f)
+      let answer ← next f
+      return Game.Canvas.encode answer.picture answer.sounds

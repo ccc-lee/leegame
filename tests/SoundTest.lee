@@ -1,0 +1,39 @@
+-- expect: keys: C4 60, A4 69, F#3 54, Bb3 58, nothing for a rest true
+-- expect: pitches: 440.0 880.0
+-- expect: a tune: step 0 [60], step 1 [], step 10 [], step 20 [64, 67], again at 40 [60]
+-- expect: a game: one for each step [1, 2, 3], in one long frame [1, 2, 3], none without a step []
+-- expect: muted: [1], then [], and on again [5]
+import Game
+
+open Game
+
+def lengths (l : Loop Nat) : List Nat := l.sounds.map (fun s => (Float.round s.length).toNat)
+
+/-- Counts its steps and says which one it is: a sound of so many seconds. -/
+def counter : Game Nat where
+  title := "counter"
+  init _ := 0
+  update _ n := n + 1
+  draw _ := []
+  sounds n := [{ length := n.toFloat }]
+
+/-- The game after a frame so many steps later. -/
+def later (l : Loop Nat) (steps : Nat) (events : List Event) : Loop Nat :=
+  l.frame counter { now := l.last.getD 0 + steps * 16667, mouseX := 0.0, mouseY := 0.0, events := events }
+
+def main : IO Unit := do
+  let k (s : String) : Nat := (Tune.keyOf s).getD 0
+  IO.println s!"keys: C4 {k "C4"}, A4 {k "A4"}, F#3 {k "F#3"}, Bb3 {k "Bb3"}, nothing for a rest {(Tune.keyOf ".").isNone}"
+  IO.println s!"pitches: {key 69} {key 81}"
+  let tune := Tune.read 10 {} "C4 . E4+G4 ."
+  let at' (step : Nat) : List Nat := (tune.now step).map (fun s =>
+    (([60, 64, 67].find? (fun n => key n == s.pitch)).getD 0))
+  IO.println s!"a tune: step 0 {at' 0}, step 1 {at' 1}, step 10 {at' 10}, step 20 {at' 20}, again at 40 {at' 40}"
+  let start := later (Loop.start counter 0) 0 []
+  let a := later start 1 []
+  let b := later a 1 []
+  let c := later b 1 []
+  IO.println s!"a game: one for each step {lengths a ++ lengths b ++ lengths c}, in one long frame {lengths (later start 3 [])}, none without a step {lengths start}"
+  let off := later a 1 [.down "KeyM", .up "KeyM"]
+  let still := later off 2 []
+  IO.println s!"muted: {lengths a}, then {lengths off ++ lengths still}, and on again {lengths (later still 1 [.down "KeyM"])}"

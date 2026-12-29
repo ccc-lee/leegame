@@ -125,7 +125,7 @@ x 向右，y 向上，z 朝向你。角度用弧度。
 
 ```sh
 lee test             # 引擎和各個遊戲的規則，不開視窗
-sh tests/ui.sh       # 在真的視窗裡玩每個範例，大約十分鐘；`sh tests/ui.sh Courier` 只玩一個
+sh tests/ui.sh       # 在真的視窗裡玩每個範例，大約五分鐘；`sh tests/ui.sh Courier` 只玩一個
 sh tests/fps.sh      # 100 到 5000 個會動的圖形，每秒畫幾格；量的時候讓視窗留在最前面
 sh tests/fps.sh 3d   # 換成立體再量一次
 sh tests/fps.sh game Marble Courier   # 量遊戲

@@ -41,9 +41,9 @@ for (const wave of ['sine', 'triangle', 'square', 'sawtooth', 'noise']) {
   if (!(parts[0] === 0 && parts[1] > 0.02 && parts[1] < 1 && parts[2] < 0.01 && parts[3] < 0.0001)) bad.push(wave, ...parts);
 }
 await key('KeyM');
-const so = heard.length; let before = chimes();
-await until(() => { const b = ball(); if (b) mouse(b[0]); return chimes() < before; }, 20);
-const muted = chimes() < before && heard.length === so;
+// The board sends the ball up, which one would hear.
+const so = heard.length, along = f => until(() => { const b = ball(); if (b) mouse(b[0]); return b && f(b[1]); }, 20);
+const muted = await along(y => y > 520) && await along(y => y < 480) && heard.length === so;
 await key('KeyM');
 const over = await until(() => { mouse(ball()?.[0] < 400 ? 700 : 100); if (last.includes('放球')) press('keydown', 'Space'), press('keyup', 'Space'); return last.includes('風停了'); }, 90);
 await key('Enter');

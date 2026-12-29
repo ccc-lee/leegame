@@ -128,7 +128,7 @@ Solids with the same kind of shape, `rough` and `metal` are drawn in one go, wha
 
 ```sh
 lee test             # the engine and the rules of the games, without a window
-sh tests/ui.sh       # plays every example in a real window, about ten minutes; `sh tests/ui.sh Courier` only one
+sh tests/ui.sh       # plays every example in a real window, about five minutes; `sh tests/ui.sh Courier` only one
 sh tests/fps.sh      # frames per second with 100 to 5000 moving shapes; keep the window in front
 sh tests/fps.sh 3d   # the same with solids
 sh tests/fps.sh game Marble Courier   # the same for games

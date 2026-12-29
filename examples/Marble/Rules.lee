@@ -1,0 +1,188 @@
+import Game
+import Marble.Courses
+
+/-! # The rules of 玻璃珠
+
+A glass marble rolls over boards in the air to a bowl. Everything here is a pure function of the state and the keys;
+`examples/Marble.lee` draws it. `tests/MarbleTest.lee` plays it without a window. -/
+
+namespace Marble
+
+open Game
+
+/-- The marble's radius. -/
+def radius : Float := 0.45
+
+def gravity : Float := 0.012
+
+/-- How much faster a key makes the marble in a step. -/
+def push : Float := 0.0055
+
+/-- What is left of its speed after a step on a board. -/
+def roll : Float := 0.965
+
+inductive News where
+  /-- Hit something, and how hard. -/
+  | knock (hard : Float)
+  | peg
+  | bead (at' : Vec3)
+  | flag
+  | fell
+  | arrived
+  | over
+  deriving BEq, Repr
+
+structure Play where
+  level : Nat := 0
+  course : Course
+  beads : List Vec3
+  pos : Vec3
+  speed : Vec3 := {}
+  /-- How the marble has turned while it rolled. -/
+  turn : Turn := .none
+  /-- Whether it lay on something in the last step. -/
+  ground : Bool := false
+  /-- Steps since the start; the boards move by it. -/
+  time : Nat := 0
+  /-- The flag that was reached last. -/
+  flag : Nat := 0
+  /-- Marbles in reserve. -/
+  left : Nat := 4
+  /-- Steps since it fell off, until it is back. -/
+  falling : Nat := 0
+  arrived : Nat := 0
+  over : Bool := false
+  paused : Bool := false
+  /-- For each course the fewest steps so far, or 0. -/
+  best : List Nat
+  news : List News := []
+
+def lift (p : Vec3) : Vec3 := p + ⟨0.0, radius + 0.6, 0.0⟩
+
+def enter (s : Play) (level : Nat) : Play :=
+  let c := courses.getD level morning
+  { s with
+    level := level, course := c, beads := c.beads, pos := lift (c.flags.headD {}), speed := {}, turn := .none, ground := false, time := 0
+    flag := 0, left := 4, falling := 0, arrived := 0, over := false, paused := false }
+
+def newPlay : Play :=
+  enter { course := morning, beads := [], pos := {}, best := courses.map (fun _ => 0) } 0
+
+/-! ## The boards -/
+
+/-- Where a board is at a time. -/
+def Board.solid (b : Board) (time : Nat) : Solid :=
+  let t := time.toFloat
+  -- It rests for a moment at both ends.
+  let gone := clamp 0.0 1.0 (0.5 - 0.7 * Float.cos (2.0 * Float.pi * t / b.period))
+  { shape := b.shape
+    pos := if b.look == .raft then b.pos + b.way.scale gone else b.pos
+    turn := if b.spin == 0.0 then b.turn else Turn.aroundY (b.spin * t) * b.turn }
+
+/-- How a point on the board moves in the step to `time`. -/
+def Board.drift (b : Board) (time : Nat) (p : Vec3) : Vec3 :=
+  if b.look == .raft then (b.solid time).pos - (b.solid (time - 1)).pos
+  else if b.spin == 0.0 then {}
+  else ⟨b.spin * (p.z - b.pos.z), 0.0, -b.spin * (p.x - b.pos.x)⟩
+
+/-- Half as large as the board is from corner to corner, at most. -/
+def Board.reach (b : Board) : Float := match b.shape with
+  | .box w h d => (w + h + d) / 2.0
+  | .cylinder r h => r + h / 2.0
+  | _ => 0.0
+
+/-- The board in which the marble is deepest, and the way out of it. -/
+def deepest (boards : List Board) (time : Nat) (p : Vec3) : Option (Board × Vec3) :=
+  boards.foldl (fun best b => match (b.solid time).push p radius with
+    | none => best
+    | some out => match best with
+      | none => some (b, out)
+      | some (_, other) => if Float.lt other.length out.length then some (b, out) else best) none
+
+/-- Out of every board, the deepest first: after that the marble no longer touches the edge of the board beside it. -/
+def settle : Nat → List Board → Play → Play
+  | 0, _, s => s
+  | n + 1, boards, s => match deepest boards s.time s.pos with
+    | none => s
+    | some (b, out) =>
+      let up := out.unit
+      let below := Float.lt 0.5 up.y
+      -- On a raft the marble's speed is counted from the raft, which `carry` adds.
+      let drift : Vec3 := if below then {} else b.drift s.time (s.pos - up.scale radius)
+      -- How fast it goes into the board.
+      let hard := -((s.speed - drift).dot up)
+      let back := if b.look == .peg then hard + 0.13 else if Float.lt 0.05 hard then hard * 1.35 else Float.max 0.0 hard
+      settle n boards { s with
+        pos := s.pos + out
+        speed := s.speed + up.scale back
+        ground := s.ground || below
+        news := if b.look == .peg then .peg :: s.news else if Float.lt 0.05 hard then .knock hard :: s.news else s.news }
+
+/-- What carries the marble: the drift of the raft it lies on. -/
+def carry (boards : List Board) (s : Play) : Vec3 :=
+  if !s.ground then {} else
+  match boards.find? (fun b => b.look == .raft && (((b.solid (s.time - 1)).push (s.pos - ⟨0.0, 0.03, 0.0⟩) radius).isSome)) with
+  | some b => b.drift s.time s.pos
+  | none => {}
+
+/-! ## One step -/
+
+def steer (i : Input) (s : Play) : Play :=
+  let axis (less more : List String) : Float := (if i.heldAny more then 1.0 else 0.0) - (if i.heldAny less then 1.0 else 0.0)
+  let way : Vec3 := ⟨axis ["ArrowLeft", "KeyA"] ["ArrowRight", "KeyD"], 0.0, axis ["ArrowUp", "KeyW"] ["ArrowDown", "KeyS"]⟩
+  let force := way.unit.scale (if s.ground then push else push * 0.35)
+  let v := s.speed
+  let v : Vec3 := if s.ground then ⟨v.x * roll, v.y, v.z * roll⟩ else ⟨v.x * 0.995, v.y, v.z * 0.995⟩
+  { s with speed := v + force - ⟨0.0, gravity, 0.0⟩ }
+
+def go (s : Play) : Play :=
+  let near := s.course.boards.filter (fun b =>
+    Float.lt (Float.abs (b.pos.x - s.pos.x)) (b.reach + Float.abs b.way.x + 2.0) && Float.lt (Float.abs (b.pos.z - s.pos.z)) (b.reach + Float.abs b.way.z + 2.0))
+  let along := carry near s
+  let s := settle 4 near { s with pos := s.pos + s.speed + along, ground := false }
+  -- It turns as it rolls.
+  let flat : Vec3 := ⟨s.speed.x, 0.0, s.speed.z⟩
+  let way := flat.length
+  if Float.lt way 0.0005 then s else
+  let t := Turn.around (Vec3.cross ⟨0.0, 1.0, 0.0⟩ flat) (way / radius) * s.turn
+  let k := 1.0 / Float.sqrt (t.w * t.w + t.x * t.x + t.y * t.y + t.z * t.z)
+  { s with turn := { w := t.w * k, x := t.x * k, y := t.y * k, z := t.z * k } }
+
+/-- Whether the marble is over a place on a board. -/
+def over (s : Play) (p : Vec3) (r : Float) : Bool :=
+  circlesTouch s.pos.x s.pos.z r p.x p.z 0.0 && Float.lt (Float.abs (s.pos.y - radius - p.y)) 0.8
+
+def feel (s : Play) : Play :=
+  let (got, rest) := s.beads.partition (fun b => Float.lt (s.pos.distance b) (radius + 0.35))
+  let s := { s with beads := rest, news := got.map News.bead ++ s.news }
+  let s := match s.course.flags.enum.find? (fun f => f.1 > s.flag && over s f.2 1.6) with
+    | some (n, _) => { s with flag := n, news := .flag :: s.news }
+    | none => s
+  let floor := (s.course.flags.getD s.flag {}).y
+  if over s s.course.goal 0.75 then
+    { s with arrived := 1, news := .arrived :: s.news
+             best := s.best.mapIdx (fun n b => if n == s.level && (b == 0 || s.time < b) then s.time else b) }
+  else if Float.lt s.pos.y (floor - 9.0) then
+    if s.left == 0 then { s with over := true, news := .over :: s.news }
+    else { s with falling := 1, left := s.left - 1, news := .fell :: s.news }
+  else s
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Play) : Play :=
+  let s := { s with news := [] }
+  if s.arrived > 0 then
+    if s.arrived > 60 && i.pressedAny ["Space", "Enter"] then enter s (if s.level + 1 == courses.length then 0 else s.level + 1)
+    else
+      -- It rolls to the middle of the bowl.
+      let goal := s.course.goal + ⟨0.0, radius, 0.0⟩
+      { s with arrived := s.arrived + 1, pos := s.pos + (goal - s.pos).scale 0.12 }
+  else if i.pressed "Enter" then enter s s.level
+  else if s.over then s
+  else if i.pressed "KeyP" then { s with paused := !s.paused }
+  else if s.paused then s
+  else if s.falling > 0 then
+    if s.falling < 25 then { s with falling := s.falling + 1, time := s.time + 1 }
+    else { s with falling := 0, time := s.time + 1, pos := lift (s.course.flags.getD s.flag {}), speed := {}, ground := false }
+  else feel (go (steer i { s with time := s.time + 1 }))
+
+end Marble

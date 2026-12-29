@@ -1,0 +1,69 @@
+/-! # What a game sounds like
+
+Sounds are data, as shapes are. After each step a game says which ones start (`Game.sounds`), and a `Backend` plays them.
+No files: a sound is a wave with a pitch that dies away. -/
+
+namespace Game
+
+/-- From soft to sharp, and `noise`, which has no tone: wind, drums, something that breaks. -/
+inductive Wave where
+  | sine
+  | triangle
+  | square
+  | saw
+  | noise
+  deriving BEq, Repr
+
+structure Sound where
+  wave : Wave := .sine
+  /-- Waves in a second (440.0 is the A above the middle C). For noise, how bright it is. -/
+  pitch : Float := 440.0
+  /-- The pitch it slides to. -/
+  slide : Option Float := none
+  /-- Seconds until nothing is left of it. -/
+  length : Float := 0.2
+  /-- From 0.0 to 1.0. -/
+  volume : Float := 0.3
+  /-- Seconds until it starts. -/
+  delay : Float := 0.0
+
+/-- The pitch of a piano key: 60 is the middle C, and 12 more is an octave higher. -/
+def key (n : Nat) : Float := 440.0 * Float.pow 2.0 ((n.toFloat - 69.0) / 12.0)
+
+namespace Tune
+
+/-- The key of a note as musicians write it: `C4` is the middle C, `F#3` is higher than `F3`, and `Bb3` lower than `B3`. -/
+def keyOf (note : String) : Option Nat :=
+  let step := ["C", "", "D", "", "E", "F", "", "G", "", "A", "", "B"].indexOf? (note.take 1)
+  let rest := note.drop 1
+  let (up, octave) :=
+    if rest.startsWith "#" then (13, rest.drop 1) else if rest.startsWith "b" then (11, rest.drop 1) else (12, rest)
+  match step, octave.toNat? with
+  | some n, some o => some (12 * o + n + up)
+  | _, _ => none
+
+end Tune
+
+/-- A tune that starts again when it ends. The game counts the steps, so the music stands still when the game does. -/
+structure Tune where
+  /-- Steps from one place to the next. -/
+  pace : Nat
+  /-- The keys that are struck at each place. -/
+  places : Array (List Nat)
+  /-- What a note sounds like; its `pitch` is not used. -/
+  voice : Sound := {}
+
+namespace Tune
+
+/-- Notes with spaces between them: `C4 . E4+G4 .`. A point is a rest, and `+` strikes notes together. -/
+def read (pace : Nat) (voice : Sound) (notes : String) : Tune :=
+  { pace := pace, voice := voice, places := (notes.words.map (fun w => (w.splitOn "+").filterMap keyOf)).toArray }
+
+/-- What starts at a step. -/
+def now (t : Tune) (step : Nat) : List Sound :=
+  if step % t.pace == 0 && t.places.size > 0 then
+    (t.places.getD (step / t.pace % t.places.size) []).map (fun n => { t.voice with pitch := key n })
+  else []
+
+end Tune
+end Game

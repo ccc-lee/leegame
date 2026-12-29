@@ -1,0 +1,104 @@
+-- expect: whole: 54 stickers, solved true, as a whole turned over still solved true, one turn solved false
+-- expect: every layer: a quarter changes it true, four quarters do not true, back undoes it true
+-- expect: like a real cube: R U 105, R U' 63, R U R' U' 6
+-- expect: turns that belong together: 1, 0, 2
+-- expect: scrambled and restored: 20 of 20, not solved in between 20, steps at most 30
+-- expect: restored in the middle of scrambling and turning: true
+-- expect: solved by hand: won true in 25 turns, the way back is empty true
+-- expect: keys: front 1 1 2, from the right 2 1 1, from the back 1 1 0, from the left 0 1 1
+-- expect: shift: held true, pressed and up again true
+-- expect: the mouse finds every side it can see: 27 of 27
+-- expect: a sticker goes where it is dragged: 108 of 108
+-- expect: played with the mouse: a turn true, a look true, buttons true
+import Game
+import examples.TwistCube.Rules
+
+open Game TwistCube
+
+def yes (b : Bool) : String := toString b
+
+def run : Nat → Input → Table → Table
+  | 0, _, s => s
+  | n + 1, i, s => run n i (step i s)
+
+def press (k : String) (s : Table) : Table := step { fresh := [k], keys := [k] } s
+
+/-- Until nothing turns any more, after at most so many steps. -/
+def settle : Nat → Table → Table
+  | 0, s => s
+  | n + 1, s => if s.mode == .free && s.plan.isEmpty && s.shown.isNone then s else settle n (step {} s)
+
+/-- How often these turns must be made until the cube is whole again. -/
+def order (ms : List Move) : Nat → Nat → Cube → Nat
+  | 0, _, _ => 0
+  | n + 1, k, c => let c := ms.foldl Cube.turn c; if c == whole then k + 1 else order ms n (k + 1) c
+
+def cell (c : Cell) : String := s!"{c.x} {c.y} {c.z}"
+
+def main : IO Unit := do
+  let r := sideTurn ⟨2, 1, 1⟩
+  let u := sideTurn ⟨1, 2, 1⟩
+  let over := (List.range 3).foldl (fun c n => c.turn { axis := .x, layer := n, quarters := 1 }) whole
+  IO.println s!"whole: {whole.length} stickers, solved {yes whole.solved}, as a whole turned over still solved {yes (over.solved && over != whole)}, one turn solved {yes (whole.turn r).solved}"
+
+  let layers := [Axis.x, .y, .z].flatMap (fun a => (List.range 3).map (fun n => Move.mk a n 1))
+  let mixed := ((scramble 25 .y (Random.Pcg.seed 3)).1).foldl Cube.turn whole
+  let four := layers.all (fun m => (List.range 4).foldl (fun c _ => c.turn m) mixed == mixed)
+  let back := layers.all (fun m => [1, 2, 3].all (fun q => let m := { m with quarters := q }; (mixed.turn m).turn m.back == mixed))
+  IO.println s!"every layer: a quarter changes it {yes (layers.all (fun m => mixed.turn m != mixed))}, four quarters do not {yes four}, back undoes it {yes back}"
+  IO.println s!"like a real cube: R U {order [r, u] 200 0 whole}, R U' {order [r, u.back] 200 0 whole}, R U R' U' {order [r, u, r.back, u.back] 200 0 whole}"
+
+  let l := sideTurn ⟨0, 1, 1⟩
+  let way (ms : List Move) : Nat := (ms.foldl (fun h m => remember m h) []).length
+  IO.println s!"turns that belong together: {way [r, l, r, l, l, l]}, {way [r, l, r.back, l.back]}, {way [r, u, u.back, r, l]}"
+
+  let games := (List.range 20).map (fun seed =>
+    let mixed := settle 1000 (press "Space" (newTable seed))
+    -- A turn of the middle layer is one that only the mouse can make.
+    let played := settle 1000 ((["KeyF", "KeyU", "KeyU", "KeyL", "KeyD"].foldl (fun s k => press k s) mixed).ask ⟨.x, 1, 1⟩)
+    (played, settle 3000 (press "Enter" played)))
+  let good := games.countP (fun g => g.2.cube == whole && g.2.history.isEmpty && !g.2.won)
+  let mixedUp := games.countP (fun g => !g.1.cube.solved)
+  let most := (games.map (·.1.history.length)).foldl Nat.max 0
+  IO.println s!"scrambled and restored: {good} of 20, not solved in between {mixedUp}, steps at most {most}"
+  let early := settle 3000 (press "Enter" (run 40 {} (press "Space" (newTable 5))))
+  let turning := settle 3000 (press "Enter" (press "KeyR" (press "KeyF" (newTable 5))))
+  IO.println s!"restored in the middle of scrambling and turning: {yes (early.cube == whole && turning.cube == whole)}"
+
+  let s := settle 1000 (press "Space" (newTable 9))
+  let n := s.history.length
+  let s := settle 5000 (s.history.foldl (fun s m => s.ask m.back) s)
+  IO.println s!"solved by hand: won {yes s.won} in {s.turns} turns, the way back is empty {yes (s.history.isEmpty && n == s.turns)}"
+
+  let from' (yaw : Float) : Table := { newTable 1 with yaw := yaw }
+  IO.println s!"keys: front {cell ((from' 0.0).around 0)}, from the right {cell ((from' 1.5).around 0)}, from the back {cell ((from' (-3.0)).around 0)}, from the left {cell ((from' (-1.5)).around 0)}"
+
+  let f := sideTurn ⟨1, 1, 2⟩
+  let one (i : Input) : List Move := (step i (newTable 1)).history
+  IO.println s!"shift: held {yes (one { fresh := ["KeyF"], keys := ["ShiftLeft"] } == [f.back])}, pressed and up again {yes (one { fresh := ["KeyF", "ShiftLeft"] } == [f.back] && one { fresh := ["KeyF"] } == [f])}"
+
+  let s := newTable 1
+  let faces := [(⟨1, 1, 2⟩ : Cell), ⟨2, 1, 1⟩, ⟨1, 2, 1⟩].flatMap (fun side =>
+    (cells.filter (fun c => c.along side.axis == side.along side.axis)).map (fun c => (c, side)))
+  let spot (c side : Cell) : Float × Float := (s.camera.seen width height (c.point + side.point.scale 0.5)).getD (0.0, 0.0)
+  let found := faces.countP (fun f => let (x, y) := spot f.1 f.2; s.pick x y == some f)
+  IO.println s!"the mouse finds every side it can see: {found} of {faces.length}"
+  let drags := faces.flatMap (fun f => (sides.filter (·.axis != f.2.axis)).map (fun way =>
+    let (x, y) := spot f.1 f.2
+    let (x', y') := (s.camera.seen width height (f.1.point + f.2.point.scale 0.5 + way.point)).getD (0.0, 0.0)
+    let m := s.dragged f.1 f.2 (x' - x) (y' - y)
+    -- The turn takes this side to the one it was dragged to.
+    f.1.along m.axis == m.layer && f.2.quarters m.axis m.quarters == way))
+  IO.println s!"a sticker goes where it is dragged: {drags.countP (fun b => b)} of {drags.length}"
+
+  let mouse (keys fresh : List String) (x y : Float) : Input := { keys := keys, fresh := fresh, mouseX := x, mouseY := y }
+  let drag (s : Table) (x y x' y' : Float) : Table :=
+    let s := step (mouse ["Mouse0"] ["Mouse0"] x y) s
+    let s := step (mouse ["Mouse0"] [] x' y') s
+    settle 100 (step (mouse [] [] x' y') s)
+  let (x, y) := spot ⟨1, 1, 2⟩ ⟨1, 1, 2⟩
+  let one := drag s x y (x + 40.0) y
+  let looked := drag s 60.0 60.0 90.0 60.0
+  let click (s : Table) (x y : Float) : Table := settle 3000 (step (mouse ["Mouse0"] ["Mouse0"] x y) s)
+  let mixed := click s 100.0 520.0
+  IO.println s!"played with the mouse: a turn {yes (one.history == [Move.mk .y 1 1])}, a look {yes (looked.cube == whole && Float.lt looked.yaw s.yaw)}, buttons {yes (mixed.history.length > 15 && (click mixed 100.0 570.0).cube == whole)}"

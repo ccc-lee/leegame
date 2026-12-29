@@ -1,0 +1,150 @@
+-- 推石燈: a puzzle in twelve gardens on leegame.
+-- Run: lee run examples/StoneLamps.lee   (or: lee build -o build/StoneLamps examples/StoneLamps.lee && ./build/StoneLamps)
+--
+-- Push every stone lamp onto a plinth and the garden lights up. The rules are in examples/StoneLamps/Rules.lee.
+import Game
+import StoneLamps.Rules
+
+open Game StoneLamps
+
+/-! ## Sounds -/
+
+def StoneLamps.News.sounds : News → List Sound
+  | .walked => [{ wave := .noise, pitch := 900.0, slide := some 500.0, length := 0.07, volume := 0.25 }]
+  | .pushed => [{ wave := .noise, pitch := 420.0, slide := some 220.0, length := 0.2, volume := 0.9 },
+      { wave := .triangle, pitch := 90.0, slide := some 70.0, length := 0.14, volume := 0.3 }]
+  | .lit => [76, 83].enum.map (fun (n, k) => { pitch := key k, length := 0.9, volume := 0.22, delay := 0.1 * n.toFloat })
+  | .blocked => [{ wave := .triangle, pitch := 130.0, slide := some 100.0, length := 0.08, volume := 0.25 }]
+  | .undone => [{ wave := .triangle, pitch := 420.0, slide := some 520.0, length := 0.07, volume := 0.15 }]
+  | .done => [64, 71, 76, 80, 83, 88].enum.map (fun (n, k) =>
+      { pitch := key k, length := 1.4, volume := 0.2, delay := 0.13 * n.toFloat })
+
+/-! ## The garden
+
+It is drawn in squares of 60, each by its middle, and a `View` brings it into the picture. -/
+
+def side : Float := 60.0
+
+def middle (p : Place) : Float × Float := (side * (p.1.toFloat + 0.5), side * (p.2.toFloat + 0.5))
+
+def warm : Color := .rgb 255 200 110
+def moon : Color := .rgb 214 224 240
+def leaf : Color := .rgb 40 88 66
+
+/-- A number from 0 to `n - 1` that is always the same for a place. -/
+def odd (p : Place) (k n : Nat) : Nat := (p.1 * 73 + p.2 * 151 + k * 37 + p.1 * p.2 * 29) % n
+
+/-- Raked gravel. -/
+def gravel (p : Place) : List Draw :=
+  let (x, y) := middle p
+  .rect (x - 30.0) (y - 30.0) side side (if (p.1 + p.2) % 2 == 0 then .rgb 104 116 130 else .rgb 97 109 123) ::
+  [-20.0, -5.0, 10.0, 25.0].map (fun d => .rect (x - 30.0) (y + d) side 2.0 (Color.black.fade 0.08))
+
+def plinth (p : Place) : List Draw :=
+  let (x, y) := middle p
+  [.round (x - 25.0) (y - 6.0) 50.0 32.0 16.0 (.rgb 58 64 76), .round (x - 25.0) (y - 10.0) 50.0 32.0 16.0 (.rgb 132 138 146),
+   .round (x - 18.0) (y - 6.0) 36.0 23.0 11.5 (warm.fade 0.45), .round (x - 14.0) (y - 3.5) 28.0 18.0 9.0 (.rgb 112 118 128)]
+
+def bush (p : Place) : List Draw :=
+  let (x, y) := middle p
+  [.round (x - 31.0) (y - 24.0) 62.0 56.0 12.0 (.rgb 18 42 38), .round (x - 31.0) (y - 40.0) 62.0 58.0 16.0 leaf] ++
+  (List.range 5).map (fun k =>
+    .circle (x - 22.0 + (odd p k 45).toFloat) (y - 30.0 + (odd p (k + 7) 36).toFloat) (5.0 + (odd p k 4).toFloat)
+      (Color.fade (.rgb 78 134 92) 0.45))
+
+def halo (x y : Float) : List Draw :=
+  (List.range 7).map (fun n => .circle x y (18.0 + 13.0 * n.toFloat) (warm.fade 0.065))
+
+/-- A stone lamp with its foot at the bottom of its square; `lit` says how bright it is. -/
+def lamp (x y lit : Float) : List Draw :=
+  let stone := (Color.rgb 142 148 156).mix (.rgb 214 190 150) lit
+  let dark := (Color.rgb 98 104 114).mix (.rgb 156 128 96) lit
+  let window := (Color.rgb 48 52 64).mix (.rgb 255 226 150) lit
+  [.round (x - 22.0) (y + 16.0) 44.0 12.0 6.0 (Color.black.fade 0.25),
+   .round (x - 17.0) (y + 12.0) 34.0 11.0 4.0 dark, .rect (x - 7.0) (y - 4.0) 14.0 17.0 stone, .rect (x + 2.0) (y - 4.0) 5.0 17.0 dark,
+   .round (x - 16.0) (y - 9.0) 32.0 8.0 3.0 dark, .round (x - 14.0) (y - 28.0) 28.0 21.0 3.0 stone,
+   .round (x - 8.0) (y - 25.0) 16.0 15.0 2.0 window, .rect (x - 1.0) (y - 25.0) 2.0 15.0 dark,
+   .polygon [(x - 25.0, y - 26.0), (x - 12.0, y - 39.0), (x + 12.0, y - 39.0), (x + 25.0, y - 26.0)] stone,
+   .polygon [(x - 25.0, y - 26.0), (x + 25.0, y - 26.0), (x + 20.0, y - 22.0), (x - 20.0, y - 22.0)] dark,
+   .circle x (y - 42.0) 5.0 stone]
+
+/-- In a blue coat and under a straw hat. -/
+def gardener (x y : Float) (facing : Way) (walking : Float) : List Draw :=
+  let look := match facing with | .left => -4.0 | .right => 4.0 | _ => 0.0
+  let bob := 2.5 * Float.sin (walking * Float.pi)
+  let foot := 3.0 * Float.sin (walking * 2.0 * Float.pi)
+  let y := y - bob
+  let face : List Draw := if facing == .up then [] else
+    [.circle (x + look - 3.0) (y - 13.0) 1.3 (.rgb 60 40 40), .circle (x + look + 3.0) (y - 13.0) 1.3 (.rgb 60 40 40)]
+  [.round (x - 15.0) (y + 15.0 + bob) 30.0 10.0 5.0 (Color.black.fade 0.25),
+   .round (x - 9.0) (y + 13.0 - foot) 7.0 8.0 3.0 (.rgb 60 48 44), .round (x + 2.0) (y + 13.0 + foot) 7.0 8.0 3.0 (.rgb 60 48 44),
+   .round (x - 13.0) (y - 9.0) 26.0 26.0 9.0 (.rgb 66 98 160), .rect (x - 13.0) (y + 3.0) 26.0 4.0 (.rgb 228 206 150),
+   .circle x (y - 14.0) 9.0 (.rgb 240 204 170)] ++ face ++
+  [.polygon [(x - 21.0, y - 17.0), (x + look * 0.5 - 2.0, y - 34.0), (x + look * 0.5 + 2.0, y - 34.0), (x + 21.0, y - 17.0)] (.rgb 226 190 120),
+   .polygon [(x - 21.0, y - 17.0), (x + 21.0, y - 17.0), (x + 15.0, y - 14.0), (x - 15.0, y - 14.0)] (.rgb 186 146 86)]
+
+/-- What stands in the garden, from the back to the front. -/
+def standing (s : Play) : List Draw :=
+  let n := s.now
+  let way := s.glide.toFloat / stride.toFloat * side
+  let (ox, oy) := match n.facing with | .left => (way, 0.0) | .right => (-way, 0.0) | .up => (0.0, way) | .down => (0.0, -way)
+  let pushed := match s.before with
+    | b :: _ => if s.glide > 0 && b.pushes < n.pushes then some (n.facing.next n.gardener) else none
+    | [] => none
+  (List.range s.map.rows.size).flatMap (fun row =>
+    ((s.map.all (· == '#')).filter (fun h => h.2.1 == row)).flatMap (fun h => bush (h.1, h.2.1)) ++
+    (n.lamps.filter (fun l => l.2 == row)).flatMap (fun l =>
+      let (x, y) := middle l
+      if some l == pushed then lamp (x + ox) (y + oy) 0.0 else lamp x y (if s.shines l then 1.0 else 0.0)) ++
+    (if n.gardener.2 == row then
+      let (x, y) := middle n.gardener
+      gardener (x + ox) (y + oy) n.facing (s.glide.toFloat / stride.toFloat) else []))
+
+def fireflies (s : Play) : List Draw :=
+  if s.done == 0 then [] else
+  let come := clamp 0.0 1.0 (s.done.toFloat / 60.0)
+  let t := s.steps.toFloat * 0.012
+  (List.range 26).flatMap (fun n =>
+    let k := n.toFloat
+    let x := 400.0 + 370.0 * Float.sin (k * 2.4 + t * (0.4 + 0.02 * k))
+    let y := 300.0 + 240.0 * Float.cos (k * 1.7 + t * 0.7)
+    let b := come * (0.5 + 0.5 * Float.sin (k + t * 5.0))
+    [.circle x y 9.0 (Color.fade (.rgb 190 255 130) (0.2 * b)), .circle x y 2.5 (Color.fade (.rgb 220 255 160) b)])
+
+def words (s : Play) : List Draw :=
+  let least := ((gardens.get? s.level).map (·.least)).getD 0
+  let best := s.best.getD s.level 0
+  let soft := moon.fade 0.7
+  [.rect 0.0 0.0 800.0 44.0 (Color.fade (.rgb 10 20 28) 0.75), .rect 0.0 562.0 800.0 38.0 (Color.fade (.rgb 10 20 28) 0.75),
+   .text 20.0 22.0 19.0 .left moon s!"第 {s.level + 1} 座花園，共 {gardens.length} 座",
+   .text 400.0 22.0 19.0 .center .white s!"推了 {s.now.pushes} 次",
+   .text 780.0 22.0 16.0 .right soft (s!"最少 {least} 次" ++ (if best == 0 then "" else s!"，你的最佳 {best} 次")),
+   .text 400.0 581.0 16.0 .center soft "方向鍵走動、推燈　　Z 退一步　　R 重來　　N 下一座　　B 上一座　　M 開關聲音"] ++
+  (if s.done > 40 then
+    [.round 210.0 440.0 380.0 108.0 18.0 (Color.fade (.rgb 14 26 36) 0.85),
+     .text 400.0 477.0 30.0 .center warm (if s.level + 1 == gardens.length then "每座花園都亮了" else "花園亮了"),
+     .text 400.0 520.0 18.0 .center .white
+       ((if s.now.pushes ≤ least then "這是最少的推法。" else "") ++ (if s.level + 1 == gardens.length then "按空白鍵回到第一座" else "按空白鍵去下一座"))]
+   else [])
+
+def picture (s : Play) : List Draw :=
+  let shining := s.now.lamps.countP s.shines
+  let part := shining.toFloat / Float.max 1.0 s.now.lamps.length.toFloat
+  let v : View := { x := s.map.width * side / 2.0, y := s.map.height * side / 2.0 - 6.0,
+                    zoom := Float.min 1.25 (Float.min (760.0 / (s.map.width * side)) (510.0 / (s.map.height * side))) }
+  let floor := s.map.all (· != '#')
+  .clear (.rgb 18 42 38) ::
+  v.look 800.0 600.0 (floor.flatMap (fun f => gravel (f.1, f.2.1)) ++ s.plinths.flatMap plinth ++ standing s) ++
+  -- The night over it all, and the light of the lamps on top.
+  [.rect 0.0 0.0 800.0 600.0 (Color.fade (.rgb 10 16 52) (0.26 - 0.2 * part))] ++
+  v.look 800.0 600.0 ((s.now.lamps.filter s.shines).flatMap (fun l => let (x, y) := middle l; halo x (y - 17.0))) ++
+  fireflies s ++ words s
+
+def stoneLamps : Game Play where
+  title := "推石燈"
+  init _ := newPlay
+  update := step
+  draw := picture
+  sounds s := s.news.flatMap News.sounds
+
+def main : IO Unit := stoneLamps.run

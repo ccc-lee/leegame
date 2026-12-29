@@ -1,0 +1,68 @@
+import Game.Draw
+import Game.Shape
+
+/-! # A picture of a part of a larger world
+
+A game with a world that is larger than its picture draws all of it in the world's own coordinates, and `View.look` moves
+it to the place that is seen. -/
+
+namespace Game
+
+/-- Moved by `x`, `y` and then made `zoom` times as large. A `clear` stays as it is. -/
+def Draw.moved (x y zoom : Float) : Draw → Draw
+  | .clear c => .clear c
+  | .rect a b w h c => .rect ((a + x) * zoom) ((b + y) * zoom) (w * zoom) (h * zoom) c
+  | .circle a b r c => .circle ((a + x) * zoom) ((b + y) * zoom) (r * zoom) c
+  | .line a b a' b' w c => .line ((a + x) * zoom) ((b + y) * zoom) ((a' + x) * zoom) ((b' + y) * zoom) (w * zoom) c
+  | .polygon ps c => .polygon (ps.map (fun p => ((p.1 + x) * zoom, (p.2 + y) * zoom))) c
+  | .round a b w h r c => .round ((a + x) * zoom) ((b + y) * zoom) (w * zoom) (h * zoom) (r * zoom) c
+  | .gradient a b w h c d => .gradient ((a + x) * zoom) ((b + y) * zoom) (w * zoom) (h * zoom) c d
+  | .text a b size al c s => .text ((a + x) * zoom) ((b + y) * zoom) (size * zoom) al c s
+
+/-- Whether some of the shape can be in a picture of this width and height. -/
+def Draw.inside (width height : Float) (d : Draw) : Bool :=
+  let box (x y w h : Float) := rectsTouch x y w h 0.0 0.0 width height
+  match d with
+  | .clear _ => true
+  | .rect x y w h _ => box x y w h
+  | .circle x y r _ => box (x - r) (y - r) (2.0 * r) (2.0 * r)
+  | .line x y x' y' w _ =>
+    box (Float.min x x' - w) (Float.min y y' - w) (Float.abs (x - x') + 2.0 * w) (Float.abs (y - y') + 2.0 * w)
+  | .polygon ps _ =>
+    ps.any (fun p => Float.le 0.0 p.1) && ps.any (fun p => Float.le p.1 width) &&
+      ps.any (fun p => Float.le 0.0 p.2) && ps.any (fun p => Float.le p.2 height)
+  | .round x y w h _ _ => box x y w h
+  | .gradient x y w h _ _ => box x y w h
+  -- How wide a text is only the page knows; no letter is much wider than it is high.
+  | .text x y size _ _ s => let w := size * s.length.toFloat; box (x - w) (y - size) (2.0 * w) (2.0 * size)
+
+/-- Which place of the world is in the middle of the picture, and how large everything is. -/
+structure View where
+  x : Float
+  y : Float
+  zoom : Float := 1.0
+
+namespace View
+
+/-- The world as it is seen in a picture of this width and height; shapes outside of it are left out. -/
+def look (v : View) (width height : Float) (world : List Draw) : List Draw :=
+  let x := width / 2.0 / v.zoom - v.x
+  let y := height / 2.0 / v.zoom - v.y
+  world.filterMap (fun d =>
+    let d := d.moved x y v.zoom
+    if d.inside width height then some d else none)
+
+/-- The place of the world at a point of the picture, such as the mouse. -/
+def place (v : View) (width height x y : Float) : Float × Float :=
+  (v.x + (x - width / 2.0) / v.zoom, v.y + (y - height / 2.0) / v.zoom)
+
+/-- The view brought so near to the world's edges that nothing beyond them is seen. The world goes from 0.0 to `w` and
+`h`. -/
+def within (v : View) (width height w h : Float) : View :=
+  let halfW := width / 2.0 / v.zoom
+  let halfH := height / 2.0 / v.zoom
+  { v with x := if Float.lt w (2.0 * halfW) then w / 2.0 else clamp halfW (w - halfW) v.x,
+           y := if Float.lt h (2.0 * halfH) then h / 2.0 else clamp halfH (h - halfH) v.y }
+
+end View
+end Game

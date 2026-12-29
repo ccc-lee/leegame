@@ -1,0 +1,13 @@
+[package]
+name = "leegame"
+version = "0.3.0"
+description = "A 2D and 3D game engine for Lee: games are pure functions, drawn on leegui's window"
+main = "src/Game.lee"
+
+[dependencies]
+leegui = { path = "../leegui" }
+
+# three.js as a C string, for 3D games (`three/build.sh`).
+[ffi]
+build = ["three/three.c"]
+run = ["three/three.c"]

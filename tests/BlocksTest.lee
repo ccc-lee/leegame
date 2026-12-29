@@ -1,0 +1,96 @@
+-- expect: turns: 4 make a whole true, clockwise and back true, tee to the right 10 11 12 21
+-- expect: at the wall: free 2, at the wall 2, off the floor true
+-- expect: rows: 2 cleared, height 24, what was above came down true
+-- expect: scores: 100 400 900 1600
+-- expect: bags: all seven each time true, the same seed true, another seed true
+-- expect: falls: 1 rows after 50 steps, 16 after 50 with down, lies after space true
+-- expect: slides: 1 for a press, 4 when held for 20 steps, stops at the wall true
+-- expect: a full row: shown true, then gone true, lines 1, score 116
+-- expect: speeds up: 50 41 3
+-- expect: paused: stands still true, goes on true
+-- expect: the end: over true, stands still true, again true, best kept true
+import Game
+import examples.Blocks.Rules
+
+open Game Blocks
+
+def new : Play := newPlay (Random.Pcg.seed 7) 0
+
+def run : Nat → Input → Play → Play
+  | 0, _, s => s
+  | n + 1, i, s => run n i (step i s)
+
+def press (k : String) (s : Play) : Play := step { fresh := [k], keys := [k] } s
+
+def with' (s : Play) (k : Kind) : Play := { s with piece := { kind := k, x := margin + 3, y := margin } }
+
+def sorted (cells : List (Nat × Nat)) : List Nat := (cells.map (fun c => c.1 * 100 + c.2)).mergeSort (· < ·)
+
+/-- A row with a hole at a column. -/
+def holed (hole : Nat) : List (Option Kind) := emptyRow.mapIdx (fun n _ => if n == hole then none else some .square)
+
+/-- The well with these rows at the bottom. -/
+def onFloor (rs : List (List (Option Kind))) : Well := emptyWell.take (margin + rows - rs.length) ++ rs
+
+def spinTimes : Nat → Bool → Piece → Piece
+  | 0, _, p => p
+  | n + 1, way, p => spinTimes n way ((spun emptyWell p way).getD p)
+
+def drops : Nat → Play → Play
+  | 0, s => s
+  | n + 1, s => drops n (run 20 {} (press "Space" s))
+
+def yes (b : Bool) : String := toString b
+
+def main : IO Unit := do
+  let start := with' new .tee
+  let all := kinds.map (fun k => (with' new k).piece)
+  let whole := all.all (fun p => sorted (spinTimes 4 true p).cells == sorted p.cells)
+  let back := all.all (fun p => sorted (spinTimes 1 false (spinTimes 1 true p)).cells == sorted p.cells)
+  let once := (sorted (turned 3 1 Kind.tee.box.2)).map (fun c => s!"{c / 100}{c % 100}")
+  IO.println s!"turns: 4 make a whole {yes whole}, clockwise and back {yes back}, tee to the right {" ".intercalate once}"
+
+  -- An upright long piece in the first column has to move over to turn, and one on the floor has to move up.
+  let upright : Piece := { kind := .long, turns := 1, x := margin - 2, y := 10 }
+  let turnedAt (p : Piece) : Nat := ((spun emptyWell p true).map (fun q => q.x + 4 - p.x)).getD 0
+  let low : Piece := { kind := .tee, x := 8, y := margin + rows - 2 }
+  IO.println s!"at the wall: free {turnedAt { upright with x := 7 } - 2}, at the wall {turnedAt upright - 4}, off the floor {yes ((spun emptyWell low true).map (·.y) == some (low.y - 1))}"
+
+  let full' := emptyRow.map (fun _ => some Kind.ess)
+  let w := cleared (onFloor [holed 3, full', holed 5, full'])
+  IO.println s!"rows: {(onFloor [holed 3, full', holed 5, full']).countP full} cleared, height {w.length}, what was above came down {yes (w == onFloor [holed 3, holed 5])}"
+
+  -- An upright long piece falls into the hole at the right.
+  let scoreOf (n : Nat) : Nat :=
+    (lock { new with well := onFloor (List.replicate n (holed 9)), piece := { kind := .long, turns := 1, x := margin + 7, y := 20 } }).score
+  IO.println s!"scores: {" ".intercalate ([1, 2, 3, 4].map (fun n => toString (scoreOf n)))}"
+
+  let dealt := (List.range 21).foldl (fun (acc : List Kind × Play) _ => (acc.2.piece.kind :: acc.1, deal acc.2)) ([], new)
+  let seen := dealt.1.reverse
+  let bagOk (ks : List Kind) : Bool := kinds.all (fun k => ks.count k == 1)
+  let order (seed : Nat) : List Kind := (newPlay (Random.Pcg.seed seed) 0).next
+  IO.println s!"bags: all seven each time {yes (bagOk (seen.take 7) && bagOk ((seen.drop 7).take 7) && bagOk (seen.drop 14))}, the same seed {yes (order 7 == order 7)}, another seed {yes (order 7 != order 8)}"
+
+  let down : Input := { keys := ["ArrowDown"] }
+  let landed := press "Space" start
+  IO.println s!"falls: {(run 50 {} start).piece.y - margin} rows after 50 steps, {(run 50 down start).piece.y - margin} after 50 with down, lies after space {yes ((at' landed.well (margin + 3) 23).isSome)}"
+
+  let right : Input := { keys := ["ArrowRight"] }
+  let moved (s : Play) : Nat := s.piece.x - margin - 3
+  let pressed := press "ArrowRight" start
+  IO.println s!"slides: {moved pressed} for a press, {moved (run 20 right pressed)} when held for 20 steps, stops at the wall {yes ((run 45 right pressed).piece.x == margin + 7)}"
+
+  let nearly := { new with well := onFloor [holed 9], piece := { kind := .long, turns := 1, x := margin + 7, y := margin } }
+  let hit := press "Space" nearly
+  let gone := run 16 {} hit
+  IO.println s!"a full row: shown {yes (hit.well.any full && hit.clearing > 0)}, then gone {yes (!gone.well.any full && gone.clearing == 0)}, lines {gone.lines}, score {gone.score}"
+  IO.println s!"speeds up: {pace 1} {pace 2} {pace 40}"
+
+  let p := press "KeyP" start
+  let still := run 200 down p
+  IO.println s!"paused: stands still {yes (still.piece == start.piece)}, goes on {yes ((run 60 {} (press "KeyP" still)).piece.y > start.piece.y)}"
+
+  let full := drops 30 { new with best := 5 }
+  let later := run 100 down full
+  let again := press "Enter" later
+  IO.println s!"the end: over {yes full.over}, stands still {yes (later.well == full.well)}, again {yes (!again.over && again.well == emptyWell && again.score == 0)}, best kept {yes (again.best == full.best && full.best ≥ full.score && full.score > 0)}"

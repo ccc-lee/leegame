@@ -1,0 +1,215 @@
+import Game
+import Std.Random
+
+/-! # The rules of 落下方塊
+
+Pieces of four squares fall into a well; full rows go away. Everything here is a pure function of the state and the keys,
+and knows nothing of the picture (`examples/Blocks.lee`). `tests/BlocksTest.lee` plays it without a window. -/
+
+namespace Blocks
+
+open Game
+
+/-! ## Pieces -/
+
+/-- The seven ways to put four squares together. -/
+inductive Kind where
+  | long
+  | square
+  | tee
+  | ess
+  | zed
+  | jay
+  | ell
+  deriving BEq, Repr
+
+instance : Inhabited Kind := ⟨.long⟩
+
+def kinds : List Kind := [.long, .square, .tee, .ess, .zed, .jay, .ell]
+
+/-- The side of the box in which a piece turns, and its squares there: column and row, from the top left. -/
+def Kind.box : Kind → Nat × List (Nat × Nat)
+  | .long => (4, [(0, 1), (1, 1), (2, 1), (3, 1)])
+  | .square => (2, [(0, 0), (1, 0), (0, 1), (1, 1)])
+  | .tee => (3, [(1, 0), (0, 1), (1, 1), (2, 1)])
+  | .ess => (3, [(1, 0), (2, 0), (0, 1), (1, 1)])
+  | .zed => (3, [(0, 0), (1, 0), (1, 1), (2, 1)])
+  | .jay => (3, [(0, 0), (0, 1), (1, 1), (2, 1)])
+  | .ell => (3, [(2, 0), (0, 1), (1, 1), (2, 1)])
+
+/-- So many quarter turns clockwise in a box of side `n`. -/
+def turned (n : Nat) : Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, cells => cells
+  | k + 1, cells => turned n k (cells.map (fun c => (n - 1 - c.2, c.1)))
+
+/-- `x` and `y` are where the top left corner of its box is, in the well with its margin. -/
+structure Piece where
+  kind : Kind
+  turns : Nat := 0
+  x : Nat
+  y : Nat
+  deriving BEq, Repr
+
+def Piece.cells (p : Piece) : List (Nat × Nat) :=
+  let (n, cells) := p.kind.box
+  (turned n p.turns cells).map (fun c => (p.x + c.1, p.y + c.2))
+
+/-! ## The well -/
+
+def columns : Nat := 10
+def rows : Nat := 20
+
+/-- Columns to the left of the well and rows above it that are not seen. Thanks to them no place is ever below zero, and
+a piece can turn at the very top. The rows count as part of the well, the columns as wall. -/
+def margin : Nat := 4
+
+/-- From top to bottom, with the rows of the margin; each from left to right, without the wall. -/
+abbrev Well := List (List (Option Kind))
+
+def emptyRow : List (Option Kind) := List.replicate columns none
+
+def emptyWell : Well := List.replicate (margin + rows) emptyRow
+
+/-- What lies at a place (with the margin). -/
+def at' (w : Well) (x y : Nat) : Option Kind := (w.getD y []).getD (x - margin) none
+
+/-- Whether the piece is inside the well and on nothing. -/
+def fits (w : Well) (p : Piece) : Bool :=
+  p.cells.all (fun c => margin ≤ c.1 && c.1 < margin + columns && c.2 < margin + rows && (at' w c.1 c.2).isNone)
+
+/-- The well with the piece as part of it. -/
+def put (w : Well) (p : Piece) : Well :=
+  p.cells.foldl (fun w c => w.set c.2 ((w.getD c.2 []).set (c.1 - margin) (some p.kind))) w
+
+def full (row : List (Option Kind)) : Bool := row.all (·.isSome)
+
+/-- Without its full rows; what was above them comes down. -/
+def cleared (w : Well) : Well :=
+  let kept := w.filter (fun r => !full r)
+  List.replicate (w.length - kept.length) emptyRow ++ kept
+
+/-- How many rows the piece can still fall, up to `most`. -/
+def dropUpTo (w : Well) : Nat → Piece → Nat
+  | 0, _ => 0
+  | most + 1, p =>
+    let below := { p with y := p.y + 1 }
+    if fits w below then 1 + dropUpTo w most below else 0
+
+def drop (w : Well) (p : Piece) : Nat := dropUpTo w (margin + rows) p
+
+/-- The piece after a quarter turn, clockwise or not. Next to a wall or another piece it moves over a little, to the
+first place that is free. -/
+def spun (w : Well) (p : Piece) (clockwise : Bool) : Option Piece :=
+  let p := { p with turns := (p.turns + (if clockwise then 1 else 3)) % 4 }
+  [p, { p with x := p.x - 1 }, { p with x := p.x + 1 }, { p with y := p.y - 1 }, { p with x := p.x - 2 },
+    { p with x := p.x + 2 }].find? (fits w)
+
+/-! ## The game -/
+
+structure Play where
+  dice : Random.Pcg
+  well : Well := emptyWell
+  piece : Piece
+  /-- The pieces to come. -/
+  next : List Kind := []
+  /-- Steps since it last fell a row. -/
+  fall : Nat := 0
+  /-- Steps for which it has lain on something. -/
+  lain : Nat := 0
+  /-- How often it was moved or turned since it last fell a row. -/
+  fiddled : Nat := 0
+  /-- Steps for which left or right has been held. -/
+  side : Nat := 0
+  /-- Steps until the full rows go away. The piece is already part of the well then. -/
+  clearing : Nat := 0
+  score : Nat := 0
+  lines : Nat := 0
+  best : Nat := 0
+  paused : Bool := false
+  over : Bool := false
+
+/-- The steps for which full rows are still shown. -/
+def showFull : Nat := 16
+
+/-- How long a piece can lie before it stays, in steps. -/
+def patience : Nat := 30
+
+/-- It gets faster every ten rows. -/
+def Play.level (s : Play) : Nat := s.lines / 10 + 1
+
+/-- Steps for one row at a level. -/
+def pace (level : Nat) : Nat := [50, 41, 34, 28, 23, 19, 15, 12, 10, 8, 7, 6, 5, 4].getD (level - 1) 3
+
+/-- The next piece at the top. All seven come once in every seven, in a random order. When there is no room for it, the
+game is over. -/
+def deal (s : Play) : Play :=
+  let (bag, dice) := if s.next.length < 7 then s.dice.shuffle kinds else ([], s.dice)
+  let next := s.next ++ bag
+  let kind := next.headD .long
+  let p : Piece := { kind := kind, x := margin + (columns - kind.box.1) / 2, y := if kind == .long then margin - 1 else margin }
+  { s with dice := dice, next := next.tail, piece := p, fall := 0, lain := 0, fiddled := 0, over := !fits s.well p }
+
+def newPlay (dice : Random.Pcg) (best : Nat) : Play :=
+  deal { dice := dice, piece := { kind := .long, x := 0, y := 0 }, best := best }
+
+/-- The piece stays where it is. -/
+def lock (s : Play) : Play :=
+  let well := put s.well s.piece
+  let n := well.countP full
+  let score := s.score + n * n * 100 * s.level
+  let s := { s with well := well, score := score, lines := s.lines + n, best := Nat.max s.best score }
+  if n == 0 then deal s else { s with clearing := showFull }
+
+/-- Moves or turns the piece if it can go there, and gives it a little more time. -/
+def move (s : Play) (p : Option Piece) : Play :=
+  match p with
+  | some p =>
+    if fits s.well p then { s with piece := p, fiddled := s.fiddled + 1, lain := if s.fiddled < 15 then 0 else s.lain }
+    else s
+  | none => s
+
+def spin (i : Input) (s : Play) : Play :=
+  if i.pressedAny ["ArrowUp", "KeyW", "KeyX"] then move s (spun s.well s.piece true)
+  else if i.pressedAny ["KeyZ"] then move s (spun s.well s.piece false)
+  else s
+
+/-- One column for a press; held, more after a moment. -/
+def slide (i : Input) (s : Play) : Play :=
+  let left := ["ArrowLeft", "KeyA"]
+  let right := ["ArrowRight", "KeyD"]
+  let toLeft (s : Play) := move s (some { s.piece with x := s.piece.x - 1 })
+  let toRight (s : Play) := move s (some { s.piece with x := s.piece.x + 1 })
+  if i.pressedAny left then toLeft { s with side := 0 }
+  else if i.pressedAny right then toRight { s with side := 0 }
+  else if i.heldAny left == i.heldAny right then { s with side := 0 }
+  else
+    let s := { s with side := s.side + 1 }
+    if s.side < 11 || s.side % 3 != 0 then s else if i.heldAny left then toLeft s else toRight s
+
+def sink (i : Input) (s : Play) : Play :=
+  let down := i.heldAny ["ArrowDown", "KeyS"]
+  if i.pressed "Space" then
+    let n := drop s.well s.piece
+    let score := s.score + n
+    lock { s with piece := { s.piece with y := s.piece.y + n }, score := score, best := Nat.max s.best score }
+  else
+    let below := { s.piece with y := s.piece.y + 1 }
+    if fits s.well below then
+      let wait := if down then Nat.min 3 (pace s.level) else pace s.level
+      if s.fall + 1 < wait then { s with fall := s.fall + 1 }
+      else { s with piece := below, fall := 0, lain := 0, fiddled := 0 }
+    else
+      let s := { s with fall := 0, lain := s.lain + (if down then 3 else 1) }
+      if s.lain < patience then s else lock s
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Play) : Play :=
+  let again := i.pressed "Enter"
+  if s.over then if again then newPlay s.dice s.best else s
+  else if i.pressed "KeyP" then { s with paused := !s.paused }
+  else if s.paused then if again then newPlay s.dice s.best else s
+  else if s.clearing > 1 then { s with clearing := s.clearing - 1 }
+  else if s.clearing == 1 then deal { s with clearing := 0, well := cleared s.well }
+  else sink i (slide i (spin i s))
+
+end Blocks

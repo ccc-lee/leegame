@@ -1,0 +1,198 @@
+-- 玻璃珠: a marble rolls through the air, in 3D on leegame.
+-- Run: lee run examples/Marble.lee   (or: lee build -o build/Marble examples/Marble.lee && ./build/Marble)
+--
+-- Roll the glass marble over the boards to the brass bowl, and do not fall off. The rules are in examples/Marble/Rules.lee,
+-- the courses in examples/Marble/Courses.lee.
+import Game
+import Marble.Rules
+
+open Game Marble
+
+/-! ## Sounds -/
+
+def Marble.News.sounds : News → List Sound
+  | .knock hard =>
+    let loud := clamp 0.0 1.0 (hard * 5.0)
+    [{ wave := .triangle, pitch := 900.0, slide := some 500.0, length := 0.07, volume := 0.12 + 0.3 * loud }, { wave := .noise, pitch := 700.0, length := 0.05, volume := 0.4 * loud }]
+  | .peg => [{ pitch := 520.0, slide := some 780.0, length := 0.18, volume := 0.35 }, { wave := .triangle, pitch := 1040.0, length := 0.08, volume := 0.2 }]
+  | .bead _ => [88, 95].enum.map (fun (n, k) => { pitch := key k, length := 0.5, volume := 0.2, delay := 0.06 * n.toFloat })
+  | .flag => [69, 76].enum.map (fun (n, k) => { wave := .triangle, pitch := key k, length := 0.45, volume := 0.3, delay := 0.1 * n.toFloat })
+  | .fell => [{ pitch := 700.0, slide := some 120.0, length := 0.6, volume := 0.25 }]
+  | .arrived => [69, 73, 76, 81, 85].enum.flatMap (fun (n, k) =>
+      [{ pitch := key k, length := 1.0, volume := 0.25, delay := 0.11 * n.toFloat }, { pitch := key k * 2.76, length := 0.4, volume := 0.08, delay := 0.11 * n.toFloat }])
+  | .over => [64, 60, 57, 52].enum.map (fun (n, k) => { wave := .triangle, pitch := key k, length := 0.6, volume := 0.35, delay := 0.18 * n.toFloat })
+
+/-- A low rumble while it rolls, the louder the faster. -/
+def rumble (s : Play) : List Sound :=
+  let fast := Vec3.length ⟨s.speed.x, 0.0, s.speed.z⟩
+  if !s.ground || s.arrived > 0 || s.over || s.paused || s.time % 6 != 0 || Float.lt fast 0.015 then []
+  else [{ wave := .noise, pitch := 160.0 + 1500.0 * fast, length := 0.16, volume := Float.min 0.6 (4.0 * fast) }]
+
+/-! ## The three skies -/
+
+structure Air where
+  sky : Color
+  cloud : Color
+  sun : Color
+  sunWay : Vec3
+  sunPower : Float
+  soft : Color
+  softPower : Float
+  wood : Color
+  dark : Color
+  /-- How bright things shine by themselves. -/
+  shine : Float
+
+def airs : List Air := [
+  { sky := .rgb 176 212 232, cloud := .rgb 250 252 255, sun := .rgb 255 244 222, sunWay := ⟨-0.5, -1.0, -0.35⟩, sunPower := 0.75
+    soft := .rgb 214 228 246, softPower := 0.5, wood := .rgb 214 168 116, dark := .rgb 150 100 66, shine := 0.5 },
+  { sky := .rgb 240 172 138, cloud := .rgb 255 214 186, sun := .rgb 255 206 150, sunWay := ⟨0.8, -1.0, -0.5⟩, sunPower := 0.8
+    soft := .rgb 226 186 206, softPower := 0.45, wood := .rgb 198 132 100, dark := .rgb 128 74 66, shine := 0.6 },
+  { sky := .rgb 22 28 60, cloud := .rgb 48 58 108, sun := .rgb 176 196 255, sunWay := ⟨-0.4, -1.0, 0.3⟩, sunPower := 0.4
+    soft := .rgb 120 136 210, softPower := 0.45, wood := .rgb 150 126 140, dark := .rgb 88 72 104, shine := 0.95 }]
+
+def airOf (level : Nat) : Air := airs.getD level { sky := .black, cloud := .white, sun := .white, sunWay := ⟨0.0, -1.0, 0.0⟩, sunPower := 0.7
+                                                   soft := .white, softPower := 0.4, wood := .white, dark := .black, shine := 0.5 }
+
+/-! ## The scene -/
+
+def brass : Color := .rgb 232 184 86
+def gold : Color := .rgb 255 214 110
+def teal : Color := .rgb 86 196 204
+def coral : Color := .rgb 240 112 96
+
+def Marble.Board.draw (a : Air) (time : Nat) (b : Board) : List Solid :=
+  let s := b.solid time
+  match b.look with
+  | .wood =>
+    let turned (p : Vec3) : Vec3 := s.pos + s.turn.apply p
+    match b.shape with
+    | .box w h d =>
+      -- A darker board under the light one.
+      [{ s with shape := .box w (h * 0.4) d, pos := turned ⟨0.0, h * 0.3, 0.0⟩, color := a.wood, rough := 0.7 },
+       { s with shape := .box (w - 0.16) (h * 0.6) (d - 0.16), pos := turned ⟨0.0, -h * 0.2, 0.0⟩, color := a.dark, rough := 0.9 }]
+    | _ => []
+  | .rail => [{ s with color := a.dark, rough := 0.7 }]
+  | .raft => match b.shape with
+    | .box w h d =>
+      [{ s with color := teal, rough := 0.5 }, { shape := .box (w * 0.7) 0.02 (d * 0.7), pos := s.pos + ⟨0.0, h / 2.0 + 0.01, 0.0⟩, color := teal.mix .white 0.45, rough := 0.5 }]
+    | _ => []
+  | .bar => [{ s with color := coral, rough := 0.45 }]
+  | .peg =>
+    [{ s with color := coral, rough := 0.4 }, { shape := .ball 0.45, pos := s.pos + ⟨0.0, 0.5, 0.0⟩, color := coral.mix .white 0.35, rough := 0.3 }]
+
+/-- Glass with three coloured bands in it. -/
+def marble (s : Play) : List Solid :=
+  if s.falling > 0 && s.falling > 20 then [] else
+  let band (c : Color) (angle : Float) : Solid :=
+    { shape := .oval 0.2 0.74 0.5, pos := s.pos, turn := s.turn * Turn.aroundX 0.5 * Turn.aroundY angle, color := c, rough := 0.3, glow := 0.25 }
+  [band (.rgb 60 130 220) 0.0, band (.rgb 250 150 60) (Float.pi / 3.0), band (.rgb 236 80 110) (2.0 * Float.pi / 3.0),
+   -- It throws the shadow, which what one sees through does not.
+   { shape := .ball 0.2, pos := s.pos, color := .rgb 240 240 250 },
+   { shape := .ball radius, pos := s.pos, color := Color.fade (.rgb 214 240 255) 0.38, rough := 0.05 },
+   { shape := .ball 0.07, pos := s.pos + ⟨-0.16, 0.33, 0.2⟩, color := .white, glow := 1.0 }]
+
+def bead (a : Air) (time : Nat) (p : Vec3) : List Solid :=
+  let p := p + ⟨0.0, 0.08 * Float.sin (time.toFloat * 0.06 + p.z), 0.0⟩
+  [{ shape := .ball 0.19, pos := p, color := gold, glow := a.shine, rough := 0.3 }, { shape := .ball 0.34, pos := p, color := gold.fade 0.18, glow := 0.8 }]
+
+/-- A pole with a little flag, beside where the marble comes back. -/
+def flag (time : Nat) (reached : Bool) (p : Vec3) : List Solid :=
+  let c := if reached then Color.rgb 98 196 120 else .rgb 190 190 200
+  let wave := 0.25 * Float.sin (time.toFloat * 0.08)
+  [{ shape := .ring 0.8 0.05, pos := p + ⟨0.0, 0.03, 0.0⟩, color := c, glow := if reached then 0.6 else 0.1 },
+   { shape := .cylinder 0.05 1.9, pos := p + ⟨-1.3, 0.95, 0.0⟩, color := .rgb 236 226 206 },
+   { shape := .box 0.75 0.45 0.05, pos := p + ⟨-0.92, 1.62, 0.0⟩, turn := .aroundY wave, color := c, glow := 0.15 }]
+
+def bowl (a : Air) (time : Nat) (p : Vec3) : List Solid :=
+  let t := time.toFloat * 0.03
+  [{ shape := .cylinder 1.0 0.06, pos := p + ⟨0.0, 0.03, 0.0⟩, color := .rgb 150 104 44, rough := 0.4, metal := 0.4 },
+   { shape := .ring 1.0 0.13, pos := p + ⟨0.0, 0.12, 0.0⟩, color := brass, rough := 0.25, metal := 0.5, glow := 0.15 },
+   { shape := .ring 0.72 0.05, pos := p + ⟨0.0, 0.08, 0.0⟩, color := brass, rough := 0.25, metal := 0.5, glow := 0.15 }] ++
+  (List.range 6).map (fun n =>
+    let b := t + n.toFloat * Float.pi / 3.0
+    { shape := .ball 0.08, pos := p + ⟨1.25 * Float.cos b, 0.7 + 0.25 * Float.sin (t * 2.0 + n.toFloat), 1.25 * Float.sin b⟩, color := gold, glow := a.shine })
+
+/-- Clouds far below, always the same ones around a place. -/
+def clouds (a : Air) (z : Float) : List Solid :=
+  let first := (Float.max 0.0 (-z / 9.0)).toNat
+  (List.range 14).flatMap (fun n =>
+    let k := first + n
+    let x := (k * 97 % 60).toFloat - 27.0
+    let p : Vec3 := ⟨x, -15.0 - (k * 31 % 9).toFloat, 18.0 - 9.0 * k.toFloat⟩
+    let w := 6.0 + (k * 13 % 6).toFloat
+    [(0.0, 0.0, 1.0, 2.6), (-0.3, -0.3, 0.55, 2.4), (0.05, 0.9, 0.6, 3.4), (0.36, -0.1, 0.5, 2.6)].map (fun (dx, dy, wide, high) =>
+      { shape := .oval (w * wide) high (3.4 + wide), pos := p + ⟨w * dx, dy, dx⟩, color := a.cloud, rough := 1.0 }))
+
+/-! ## Words -/
+
+def clock (steps : Nat) : String :=
+  let t := steps / 60
+  s!"{t / 60}:{String.leftpad 2 '0' (toString (t % 60))}"
+
+def words (s : Play) : List Draw :=
+  let shade := Color.fade (.rgb 24 28 52) 0.5
+  let got := s.course.beads.length - s.beads.length
+  let best := s.best.getD s.level 0
+  [.round 12.0 10.0 210.0 34.0 17.0 shade, .round 300.0 10.0 200.0 34.0 17.0 shade, .round 636.0 10.0 152.0 34.0 17.0 shade,
+   .text 117.0 28.0 16.0 .center .white s!"第 {s.level + 1} 條路，共 {courses.length} 條",
+   .circle 322.0 27.0 8.0 gold, .text 338.0 28.0 17.0 .left .white s!"{got} / {s.course.beads.length}",
+   .text 488.0 28.0 17.0 .right .white (clock s.time)] ++
+  (List.range 5).flatMap (fun n =>
+    let x := 660.0 + 26.0 * n.toFloat
+    if n ≤ s.left then [.circle x 27.0 9.0 (.rgb 190 226 246), .circle (x - 2.5) 24.0 3.0 .white] else [.circle x 27.0 9.0 (Color.white.fade 0.18)]) ++
+  (if best > 0 then [.text 400.0 56.0 13.0 .center (Color.white.fade 0.85) s!"最快 {clock best}"] else [])
+
+def note (title : String) (lines : List String) : List Draw :=
+  [.round 190.0 210.0 420.0 (105.0 + 30.0 * lines.length.toFloat) 20.0 (Color.fade (.rgb 24 28 52) 0.78), .text 400.0 258.0 34.0 .center gold title] ++
+  lines.enum.map (fun (n, l) => .text 400.0 (308.0 + 30.0 * n.toFloat) 18.0 .center .white l)
+
+def signs (s : Play) : List Draw :=
+  if s.over then note "珠子掉光了" ["按 Enter 從這條路的起點再來"]
+  else if s.arrived > 60 then
+    let got := s!"{clock s.time}，收了 {s.course.beads.length - s.beads.length} 顆金珠，共 {s.course.beads.length} 顆"
+    if s.level + 1 == courses.length then note "三條路都走完了" [got, "按空白鍵回到第一條"] else note "進碗了" [got, "按空白鍵去下一條"]
+  else if s.paused then note "暫停" ["按 P 繼續", "按 Enter 從起點重來"]
+  else if s.level == 0 && s.time < 420 then
+    [.round 130.0 548.0 540.0 34.0 17.0 (Color.fade (.rgb 24 28 52) 0.6),
+     .text 400.0 565.0 16.0 .center .white "方向鍵讓珠子滾，滾到銅碗裡，別掉下去。P 暫停，M 開關聲音"]
+  else []
+
+/-! ## The game
+
+The camera follows a little late, so it is kept beside the rules. -/
+
+structure Show where
+  play : Play
+  eye : Vec3
+
+def follow (i : Input) (s : Show) : Show :=
+  let p := step i s.play
+  let new := p.time ≤ 1
+  -- While the marble falls, the camera stays above.
+  let low := (p.course.flags.getD p.flag {}).y - 5.0
+  let goal : Vec3 := { p.pos with y := Float.max low p.pos.y }
+  { play := p, eye := if new then goal else Vec3.mix s.eye goal 0.09 }
+
+def picture (s : Show) : Scene :=
+  let p := s.play
+  let a := airOf p.level
+  let seen (z : Float) : Bool := Float.lt z (s.eye.z + 14.0) && Float.lt (s.eye.z - 62.0) z
+  let near := p.course.boards.filter (fun b => seen (b.pos.z - b.reach) || seen (b.pos.z + b.reach))
+  { camera := { pos := s.eye + ⟨0.0, 6.2, 8.6⟩, target := s.eye + ⟨0.0, -0.4, -3.0⟩, view := 52.0 }
+    sky := a.sky, fog := 75.0, shadows := 17.0
+    lights := [.ambient a.soft a.softPower, .sun a.sunWay a.sun a.sunPower, .lamp (p.pos + ⟨0.0, 1.4, 0.4⟩) (.rgb 255 236 200) (0.5 * a.shine) 6.0,
+      .lamp (p.course.goal + ⟨0.0, 1.8, 0.0⟩) gold (2.2 * a.shine) 9.0]
+    solids := near.flatMap (Board.draw a p.time) ++ (p.beads.filter (fun b => seen b.z)).flatMap (bead a p.time) ++
+      (p.course.flags.enum.tail).flatMap (fun (n, f) => if seen f.z then flag p.time (n ≤ p.flag) f else []) ++
+      (if seen p.course.goal.z then bowl a (p.time + p.arrived) p.course.goal else []) ++ clouds a s.eye.z ++ marble p
+    over := words p ++ signs p }
+
+def marbles : Game3D Show where
+  title := "玻璃珠"
+  init _ := let p := newPlay; { play := p, eye := p.pos }
+  update := follow
+  draw := picture
+  sounds s := s.play.news.flatMap News.sounds ++ rumble s.play
+
+def main : IO Unit := marbles.run

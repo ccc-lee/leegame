@@ -1,0 +1,99 @@
+-- expect: courses: 3, 14 15 14 beads, every flag, bead and bowl over a board true
+-- expect: lies: on the board 45, still true; rolls to the right true, no faster than 157, stops again true
+-- expect: over the edge between two boards without a jump true
+-- expect: a slope: rolls down by itself true, up with the key true
+-- expect: a rail stops it true, a peg throws it back true, a bar pushes it away true
+-- expect: a raft: takes it along true, up and down too true
+-- expect: turns: a quarter after a quarter of the way around true
+-- expect: a bead: taken true; a flag: reached true, and back there after a fall true, 3 left
+-- expect: five falls: over true, again with 4 true
+-- expect: every course can be done: true, with beads 12 13 11, none lost true
+-- expect: arrived: best true, then course 2, after the last 1
+import Game
+import examples.Marble.Rules
+
+open Game Marble
+
+def yes (b : Bool) : String := toString b
+
+def n (x : Float) : String := Canvas.inParts 1.0 x
+
+def run : Nat → Input → Play → Play
+  | 0, _, s => s
+  | k + 1, i, s => run k i (step i s)
+
+def hold (k : String) : Input := { keys := [k] }
+def press (k : String) : Input := { keys := [k], fresh := [k] }
+
+/-- Ways through the courses that a bot has rolled. Each letter is six steps: `u`p, `d`own, `l`eft and `r`ight, `q`, `w`, `a`
+and `s` between two of them, and `.` nothing. -/
+def ways : List String := [
+  "uuuuuu.u.u.u.u.u.uu...uu.u.u...........duwud.rrrr.r.r.r.rdwr.r...quuuu.u.u.u.u.u.uu.u.ud.uuu.uduqqqa.wwwrldarlrqdududu.dududududu.duwwuuud.lrls......................uduuuu...uuu.u.u.u.u.uuuuuuuuuuuuuuu.u..d",
+  "uuuuu..uu.u.uu.u.u.u.u.ud.qqqlal..rqwuuu.u.u.u.dwwrsrrwq.quuuuuuuuuuuuuuuuuuuuuu.ud.qqqqa.rs...........................................................qqqqusl.s...............................uuuu...uuu.u.u.dllll.l.l.ll.l.l..rqwuuu.uu..u.u.u..u.u.u.u..u...quud.qqqqll.suuuurqud.wwwwwrd..uquu.u..d",
+  "uuuuu..uuuuuuuuuuuuuuuuuuu.ddd..u.uu.u.dd..............................uuuu.ud........du..du..du..du..du..du..duuuuu.u..duuuu.ud.uuuuuuuuuqqqqqqqqqqquuuuud..uuu.u..dd..........................uuuu.u.d...................du.....uuuu.dd..........................uuuu.u.d....................du...uuuu..uu.u...uuu.uuuuuuuuuuuuuuuuuuu.uu..d"]
+
+def keysOf (c : Char) : List String :=
+  (if "uqw".contains c then ["ArrowUp"] else if "das".contains c then ["ArrowDown"] else []) ++
+    (if "lqa".contains c then ["ArrowLeft"] else if "rws".contains c then ["ArrowRight"] else [])
+
+def go (s : Play) (way : String) : Play := way.toList.foldl (fun s c => run 6 { keys := keysOf c } s) s
+
+/-- A course of these boards alone, with the marble at a place. -/
+def on (boards : List Board) (pos : Vec3) : Play :=
+  let flag : Vec3 := pos - ⟨0.0, radius, 0.0⟩
+  { newPlay with course := { boards := boards, beads := [], flags := [flag], goal := ⟨0.0, 0.0, 900.0⟩ }, beads := [], pos := pos }
+
+/-- The largest and the smallest height on the way. -/
+def heights : Nat → Input → Play → Float × Float
+  | 0, _, s => (s.pos.y, s.pos.y)
+  | k + 1, i, s => let (low, high) := heights k i (step i s); (Float.min low s.pos.y, Float.max high s.pos.y)
+
+def main : IO Unit := do
+  let all := (List.range courses.length).map (enter newPlay)
+  -- Something is under a place when a ball that lies there touches it, at some time of the way of the rafts.
+  let held (c : Course) (deep : Float) (p : Vec3) : Bool :=
+    c.boards.any (fun b => [0, 40, 80, 120, 160, 200, 240].any (fun t => ((b.solid t).push (p + ⟨0.0, radius - 0.01, 0.0⟩) deep).isSome))
+  let good := courses.all (fun c => (c.goal :: c.flags).all (held c radius) && c.beads.countP (fun b => !held c 1.4 b) ≤ 1)
+  IO.println s!"courses: {all.length}, {" ".intercalate (all.map (fun s => toString s.beads.length))} beads, every flag, bead and bowl over a board {good}"
+
+  let board := on (flat 0.0 0.0 0.0 200.0 4.0) ⟨0.0, 1.0, 0.0⟩
+  let lies := run 90 {} board
+  let right := run 200 (hold "ArrowRight") lies
+  IO.println s!"lies: on the board {n (lies.pos.y * 100.0)}, still {Float.lt lies.speed.length 0.02}; rolls to the right {Float.lt 5.0 right.pos.x}, no faster than {n (right.speed.x * 1000.0)}, stops again {Float.lt (run 200 {} right).speed.x 0.001}"
+
+  let two := on (flat 0.0 0.0 0.0 4.0 4.0 ++ flat 4.0 0.0 0.0 4.0 4.0) ⟨0.0, radius, 0.0⟩
+  let (low, high) := heights 60 (hold "ArrowRight") (run 5 {} two)
+  IO.println s!"over the edge between two boards without a jump {Float.lt (high - low) 0.02}"
+
+  let hill := on (slope false 0.0 4.0 0.0 0.0 (-4.0) (-16.0)) ⟨0.0, 0.0, -4.0⟩
+  let down := run 60 {} hill
+  let back := run 150 (hold "ArrowDown") { hill with pos := ⟨0.0, -2.3, -12.0⟩ }
+  IO.println s!"a slope: rolls down by itself {Float.lt down.pos.z (-4.5) && Float.lt down.pos.y (-0.6)}, up with the key {Float.lt (-9.0) back.pos.z}"
+
+  let rail := run 200 (hold "ArrowRight") (on (railed 0.0 0.0 0.0 4.0 4.0) ⟨0.0, radius, 0.0⟩)
+  let pegs := (List.range 60).foldl (fun s _ => if s.speed.x == Float.abs s.speed.x then step (hold "ArrowRight") s else s) (on (peg 3.0 0.0 0.0 :: flat 0.0 0.0 0.0 9.0 4.0) ⟨0.0, radius, 0.0⟩)
+  let bars := run 60 {} (on (bar 0.0 0.0 0.0 4.0 0.03 ++ flat 0.0 0.0 0.0 20.0 20.0) ⟨1.5, radius, -1.0⟩)
+  IO.println s!"a rail stops it {Float.lt (Float.abs (rail.pos.x - (2.0 - radius))) 0.05}, a peg throws it back {Float.lt pegs.speed.x (-0.05)}, a bar pushes it away {Float.lt bars.pos.z (-1.2)}"
+
+  let along := run 100 {} (on (raft 0.0 0.0 0.0 3.0 3.0 ⟨8.0, 0.0, 0.0⟩ 200.0) ⟨0.0, radius, 0.0⟩)
+  let up := run 100 {} (on (raft 0.0 0.0 0.0 3.0 3.0 ⟨0.0, 4.0, 0.0⟩ 200.0) ⟨0.0, radius, 0.0⟩)
+  IO.println s!"a raft: takes it along {Float.lt (Float.abs (along.pos.x - 8.0)) 0.6}, up and down too {Float.lt (Float.abs (up.pos.y - 4.0 - radius)) 0.06 && (run 100 {} up).ground}"
+
+  let roll' (s : Play) : Nat → Play := fun k => run k (hold "ArrowRight") s
+  let far := (List.range 200).foldl (fun s _ => if Float.lt s.pos.x (radius * Float.pi / 2.0) then step (hold "ArrowRight") s else s) (roll' (on (flat 0.0 0.0 0.0 9.0 9.0) ⟨0.0, radius, 0.0⟩) 1)
+  let top := far.turn.apply ⟨0.0, 1.0, 0.0⟩
+  IO.println s!"turns: a quarter after a quarter of the way around {Float.lt 0.97 top.x}"
+
+  let small := on (flat 0.0 0.0 0.0 6.0 3.0) ⟨-2.0, radius, 0.0⟩
+  let small := { small with beads := [⟨-1.0, 0.5, 0.0⟩], course := { small.course with flags := [⟨-2.0, 0.0, 0.0⟩, ⟨1.0, 0.0, 0.0⟩] } }
+  let there := run 60 (hold "ArrowRight") small
+  let fell := (List.range 400).foldl (fun s _ => if s.left < 4 && s.falling == 0 then s else step (hold "ArrowRight") s) there
+  IO.println s!"a bead: taken {there.beads.isEmpty}; a flag: reached {there.flag == 1}, and back there after a fall {Float.lt (Float.abs (fell.pos.x - 1.0)) 0.1}, {fell.left} left"
+  let over := run 2000 (hold "ArrowRight") there
+  IO.println s!"five falls: over {over.over}, again with {(step (press "Enter") over).left} {!(step (press "Enter") over).over}"
+
+  let ends := (all.zip ways).map (fun (s, w) => go s w)
+  IO.println s!"every course can be done: {ends.all (fun s => yes (s.arrived > 0) == "true")}, with beads {" ".intercalate (ends.map (fun s => toString (s.course.beads.length - s.beads.length)))}, none lost {ends.all (·.left == 4)}"
+  let first := run 70 {} (ends.headD newPlay)
+  let last := run 70 {} (ends.getLastD newPlay)
+  IO.println s!"arrived: best {yes (first.best.headD 0 > 900)}, then course {(step (press "Space") first).level + 1}, after the last {(step (press "Space") last).level + 1}"

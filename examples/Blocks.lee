@@ -1,0 +1,107 @@
+-- 落下方塊: a 2D puzzle on leegame.
+-- Run: lee run examples/Blocks.lee   (or: lee build -o build/Blocks examples/Blocks.lee && ./build/Blocks)
+--
+-- Turn the falling pieces and lay them side by side: a full row goes away. The rules are in examples/Blocks/Rules.lee.
+import Game
+import Blocks.Rules
+
+open Game Blocks
+
+/-! ## The picture -/
+
+/-- The side of a square. -/
+def side : Float := 27.0
+
+/-- The top left corner of the well. -/
+def wellX : Float := 265.0
+def wellY : Float := 30.0
+
+def dusk : Color := .rgb 34 30 46
+def ink : Color := .rgb 22 19 31
+def honey : Color := .rgb 240 196 110
+def soft : Color := Color.white.fade 0.6
+
+def Blocks.Kind.color : Kind → Color
+  | .long => .rgb 236 224 196
+  | .square => .rgb 216 116 70
+  | .tee => .rgb 92 160 122
+  | .ess => .rgb 214 92 122
+  | .zed => .rgb 112 132 212
+  | .jay => .rgb 226 176 70
+  | .ell => .rgb 160 106 184
+
+/-- A square of paper with a light behind it. -/
+def tile (x y size : Float) (c : Color) : List Draw :=
+  let s := size - 2.0
+  [.rect (x + 1.0) (y + 1.0) s s c,
+   .rect (x + 1.0) (y + 1.0 + s * 0.8) s (s * 0.2) (Color.black.fade 0.16),
+   .circle (x + size / 2.0) (y + size * 0.45) (s * 0.3) (Color.white.fade 0.2),
+   .circle (x + size / 2.0) (y + size * 0.45) (s * 0.16) (Color.white.fade 0.35)]
+
+/-- A place in the well, or nothing for the margin above it. -/
+def inWell (c : Nat × Nat) (draw : Float → Float → List Draw) : List Draw :=
+  if c.2 < margin then []
+  else draw (wellX + side * (c.1 - margin).toFloat) (wellY + side * (c.2 - margin).toFloat)
+
+def background : List Draw :=
+  [.clear dusk, .rect (wellX - 6.0) (wellY - 6.0) (side * 10.0 + 12.0) (side * 20.0 + 12.0) (.rgb 74 62 88),
+   .rect wellX wellY (side * 10.0) (side * 20.0) ink] ++
+  (List.range 5).map (fun n => .rect (wellX + side * (2 * n + 1).toFloat) wellY side (side * 20.0) (Color.white.fade 0.025))
+
+def settled (s : Play) : List Draw :=
+  let shine := 1.0 - s.clearing.toFloat / showFull.toFloat
+  s.well.enum.flatMap (fun (y, row) =>
+    row.enum.flatMap (fun (x, k) => match k with
+      | some k => inWell (x + margin, y) (tile · · side k.color)
+      | none => []) ++
+    (if s.clearing > 0 && full row then
+      inWell (margin, y) (fun x y => [.rect x y (side * 10.0) side (Color.fade (.rgb 255 240 205) (0.25 + 0.75 * shine))])
+    else []))
+
+/-- The falling piece, and where it would land. -/
+def falling (s : Play) : List Draw :=
+  if s.clearing > 0 then [] else
+  let p := s.piece
+  { p with y := p.y + drop s.well p }.cells.flatMap (fun c =>
+    inWell c (fun x y => [.rect (x + 1.0) (y + 1.0) (side - 2.0) (side - 2.0) (p.kind.color.fade 0.2)])) ++
+  p.cells.flatMap (fun c => inWell c (tile · · side p.kind.color))
+
+/-- The next three, the first one larger. -/
+def coming (s : Play) : List Draw :=
+  (s.next.take 3).enum.flatMap (fun (n, k) =>
+    let size := if n == 0 then 24.0 else 17.0
+    let y := [100.0, 180.0, 235.0].getD n 0.0
+    let (box, cells) := k.box
+    let left := 665.0 - size * box.toFloat / 2.0
+    cells.flatMap (fun c => tile (left + size * c.1.toFloat) (y + size * c.2.toFloat) size k.color))
+
+def number (y : Float) (name : String) (n : Nat) (size : Float) : List Draw :=
+  [.text 232.0 y 15.0 .right soft name, .text 232.0 (y + 28.0) size .right .white (toString n)]
+
+def keys : List Draw :=
+  [("← →", "左右移動"), ("↑", "順時針轉"), ("Z", "逆時針轉"), ("↓", "加快落下"), ("空白鍵", "直接落到底"),
+    ("P", "暫停")].enum.flatMap (fun (n, k) =>
+      let y := 385.0 + 28.0 * n.toFloat
+      [.text 645.0 y 16.0 .right honey k.1, .text 660.0 y 16.0 .left (Color.white.fade 0.8) k.2])
+
+/-- Words over the well. -/
+def note (title : String) (lines : List String) : List Draw :=
+  [.rect wellX wellY (side * 10.0) (side * 20.0) (ink.fade 0.8), .text 400.0 250.0 36.0 .center honey title] ++
+  lines.enum.map (fun (n, l) => .text 400.0 (300.0 + 28.0 * n.toFloat) 17.0 .center .white l)
+
+def picture (s : Play) : List Draw :=
+  background ++ settled s ++ (if s.over then [] else falling s) ++
+  [.text 665.0 62.0 15.0 .center soft "接下來"] ++ coming s ++ keys ++
+  number 62.0 "分數" s.score 30.0 ++ number 142.0 "行數" s.lines 24.0 ++ number 212.0 "速度" s.level 24.0 ++
+  number 282.0 "最佳" s.best 24.0 ++
+  (if s.over then note "堆到頂了" [s!"{s.score} 分，消了 {s.lines} 行", "按 Enter 再玩一次"]
+   else if s.paused then note "暫停" ["按 P 繼續", "按 Enter 重新開始"]
+   else [])
+
+def blocks : Game Play where
+  title := "落下方塊"
+  init seed := newPlay (Random.Pcg.seed seed) 0
+  update := step
+  draw := picture
+
+def main : IO Unit := blocks.run

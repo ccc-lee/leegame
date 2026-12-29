@@ -1,0 +1,258 @@
+import Game
+import Courier.Maps
+
+/-! # The rules of 送信
+
+A courier runs and jumps through a village to a mailbox and picks up letters on the way. Everything here is a pure
+function of the state and the keys; `examples/Courier.lee` draws it. `tests/CourierTest.lee` plays it without a window. -/
+
+namespace Courier
+
+open Game
+
+/-! ## The village -/
+
+/-- The side of a square of the map. -/
+def side : Float := 40.0
+
+def wall (c : Char) : Bool := c == '#'
+def ledge (c : Char) : Bool := c == '='
+
+inductive Kind where
+  /-- Can be jumped on. -/
+  | beetle
+  /-- Cannot. -/
+  | hedgehog
+  deriving BEq, Repr
+
+structure Animal where
+  kind : Kind
+  body : Body
+  /-- Steps since it was jumped on. -/
+  flat : Nat := 0
+
+/-- A board that goes to and fro between two places. `x` and `y` are its top left corner. -/
+structure Raft where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  /-- How far it has come, and how far it goes until it turns back. -/
+  gone : Float := 0.0
+  way : Float
+
+def raftW : Float := 80.0
+def raftH : Float := 12.0
+
+structure Letter where
+  x : Float
+  y : Float
+
+inductive News where
+  | jump
+  | land
+  | letter (at' : Float × Float)
+  | squash (at' : Float × Float)
+  | spring
+  | hurt
+  | flag
+  | arrived
+  | over
+  deriving BEq, Repr
+
+structure Play where
+  level : Nat := 0
+  map : Tiles
+  animals : List Animal := []
+  rafts : List Raft := []
+  letters : List Letter := []
+  /-- How many letters there were. -/
+  all : Nat := 0
+  body : Body
+  /-- Looks to the right. -/
+  right : Bool := true
+  ground : Bool := false
+  /-- Steps since the feet last stood on something. For a few steps one can still jump. -/
+  air : Nat := 0
+  /-- Steps for which a press of the jump key still counts, so that it may come a little too early. -/
+  wish : Nat := 0
+  /-- Goes up from a jump that the key can still cut short. -/
+  rising : Bool := false
+  hearts : Nat := 3
+  /-- Steps for which nothing hurts. -/
+  safe : Nat := 0
+  /-- Where one goes on after a fall. -/
+  flag : Float × Float := (0.0, 0.0)
+  /-- The step in which each spring was last used: column and step. -/
+  sprung : List (Nat × Nat) := []
+  time : Nat := 0
+  steps : Nat := 0
+  /-- Steps since the letters were delivered. -/
+  arrived : Nat := 0
+  over : Bool := false
+  paused : Bool := false
+  /-- For each village the most letters delivered, plus one; 0 before that. -/
+  best : List Nat := []
+  news : List News := []
+
+def bodyW : Float := 24.0
+def bodyH : Float := 34.0
+
+/-- How many squares in a row, from this one on, have the letter. -/
+def run (map : Tiles) (c : Char) (dx dy : Nat) : Nat → Nat → Nat → Nat
+  | 0, _, _ => 0
+  | most + 1, x, y => if map.get x y == c then 1 + run map c dx dy most (x + dx) (y + dy) else 0
+
+/-- The village as it is at the start. What moves or can be picked up is taken from the map. -/
+def enter (s : Play) (level : Nat) : Play :=
+  let map := Tiles.read side (maps.getD level [])
+  let corner (p : Nat × Nat × Char) : Float × Float := (side * p.1.toFloat, side * p.2.1.toFloat)
+  let start := ((map.all (· == '@')).map corner).headD (0.0, 0.0)
+  let stand (p : Float × Float) : Float × Float := (p.1 + 8.0, p.2 + side - bodyH)
+  let (x, y) := stand start
+  let animals := (map.all (fun c => c == 'b' || c == 'h')).map (fun p =>
+    let (x, y) := corner p
+    if p.2.2 == 'b' then { kind := .beetle, body := { x := x + 5.0, y := y + 18.0, w := 30.0, h := 22.0, dx := -1.0 } : Animal }
+    else { kind := .hedgehog, body := { x := x + 3.0, y := y + 16.0, w := 34.0, h := 24.0, dx := -0.6 } })
+  let rafts := (map.all (fun c => c == '>' || c == 'v')).map (fun p =>
+    let (x, y) := corner p
+    if p.2.2 == '>' then
+      { x := x, y := y, dx := 1.5, dy := 0.0, way := side * (run map '-' 1 0 40 (p.1 + 1) p.2.1).toFloat - side : Raft }
+    else { x := x, y := y, dx := 0.0, dy := 1.2, way := side * (run map '|' 0 1 20 p.1 (p.2.1 + 1)).toFloat })
+  let letters := (map.all (· == '*')).map (fun p => let (x, y) := corner p; { x := x + side / 2.0, y := y + side / 2.0 : Letter })
+  { s with
+    level := level, map := map, animals := animals, rafts := rafts, letters := letters, all := letters.length
+    body := { x := x, y := y, w := bodyW, h := bodyH }, flag := (x, y), right := true, ground := true, air := 0, wish := 0
+    rising := false, hearts := 3, safe := 0, sprung := [], time := 0, arrived := 0, over := false, paused := false }
+
+def newPlay : Play :=
+  enter { map := .read side [], body := { x := 0.0, y := 0.0, w := bodyW, h := bodyH }, best := maps.map (fun _ => 0) } 0
+
+/-! ## One step -/
+
+def Raft.step (r : Raft) : Raft :=
+  let gone := r.gone + 1.0
+  let speed := Float.abs (r.dx + r.dy)
+  if Float.lt r.way (gone * speed) then { r with dx := -r.dx, dy := -r.dy, gone := 0.0 }
+  else { r with x := r.x + r.dx, y := r.y + r.dy, gone := gone }
+
+/-- How near the courier must be for an animal to move. So it is where one expects it, however long the way there took. -/
+def awake : Float := 640.0
+
+/-- An animal walks to and fro and turns back before a wall or an edge. `x` is where the courier is. -/
+def Animal.step (map : Tiles) (x : Float) (a : Animal) : Option Animal :=
+  if Float.lt awake (Float.abs (a.body.x - x)) then some a else
+  if a.flat > 0 then if a.flat > 30 then none else some { a with flat := a.flat + 1 } else
+  let (b, stops) := map.move wall ledge { a.body with dy := Float.min 10.0 (a.body.dy + 0.5) }
+  let front := if Float.lt a.body.dx 0.0 then b.x else b.x + b.w
+  let floor := (map.under front (b.y + b.h + 2.0) 0.0 0.0).any (fun p => wall p.2.2 || ledge p.2.2)
+  let back := stops.left || stops.right || (stops.down && !floor)
+  some { a with body := { b with x := if back then a.body.x else b.x, dx := if back then -a.body.dx else a.body.dx } }
+
+def leap : Float := 11.0
+
+/-- What the keys do to the speed. -/
+def steer (i : Input) (s : Play) : Play :=
+  let left := i.heldAny ["ArrowLeft", "KeyA"]
+  let right := i.heldAny ["ArrowRight", "KeyD"]
+  let jump := ["Space", "ArrowUp", "KeyW"]
+  let push := if s.ground then 0.5 else 0.38
+  let b := s.body
+  let dx :=
+    if left == right then (if s.ground then b.dx * 0.72 else b.dx * 0.94)
+    else clamp (-4.2) 4.2 (b.dx + if right then (if Float.lt b.dx 0.0 then 2.0 * push else push)
+      else (if Float.lt 0.0 b.dx then -2.0 * push else -push))
+  let dx := if Float.lt (Float.abs dx) 0.05 then 0.0 else dx
+  let wish := if i.pressedAny jump then 7 else s.wish - 1
+  let s := { s with wish := wish, right := if left == right then s.right else right }
+  if wish > 0 && s.air < 7 then
+    { s with body := { b with dx := dx, dy := -leap }, wish := 0, air := 7, ground := false, rising := true, news := .jump :: s.news }
+  else
+    let dy := Float.min 12.0 (b.dy + 0.55)
+    -- A short press is a small jump.
+    let cut := s.rising && !i.heldAny jump && Float.lt dy (-4.0)
+    { s with body := { b with dx := dx, dy := if cut then -4.0 else dy }, rising := s.rising && !cut && Float.lt dy 0.0 }
+
+/-- Moves the courier: against walls, onto floors and ledges, and with a raft under the feet. -/
+def go (s : Play) : Play :=
+  let old := s.body
+  let (b, stops) := s.map.move wall ledge old
+  let under (r : Raft) (y : Float) : Bool := Float.lt r.x (b.x + b.w) && Float.lt b.x (r.x + raftW) && Float.le y (r.y + 4.0)
+  -- Rafts have already moved, so the feet are compared with where the raft was.
+  let raft := if Float.lt old.dy 0.0 then none else
+    s.rafts.find? (fun r => under { r with y := r.y - r.dy } (old.y + old.h) && Float.le (r.y - 2.0) (b.y + b.h))
+  let (b, on) := match raft with
+    | some r =>
+      let (c, _) := s.map.move wall ledge { b with dx := r.dx, dy := 0.0 }
+      ({ c with y := r.y - b.h, dx := b.dx, dy := 0.0 }, true)
+    | none => (b, false)
+  let ground := stops.down || on
+  let x := clamp 0.0 (s.map.width - b.w) b.x
+  { s with body := { b with x := x }, ground := ground, air := if ground then 0 else s.air + 1
+           news := if ground && !s.ground && Float.lt 3.0 old.dy then .land :: s.news else s.news }
+
+/-- One heart less. -/
+def hurt (s : Play) : Play :=
+  if s.hearts ≤ 1 then { s with hearts := 0, over := true, news := [.over] }
+  else { s with hearts := s.hearts - 1, safe := 100, news := .hurt :: s.news }
+
+/-- What the courier is on or in: thorns, springs, flags, the mailbox, or nothing at all below the village. -/
+def feel (s : Play) : Play :=
+  let b := s.body
+  if Float.lt (s.map.height + 60.0) b.y then
+    let (x, y) := s.flag
+    { hurt s with body := { b with x := x, y := y, dx := 0.0, dy := 0.0 }, rising := false }
+  else
+    let here := s.map.under (b.x + 5.0) (b.y + 6.0) (b.w - 10.0) (b.h - 6.5)
+    here.foldl (fun s p =>
+      let (x, y) := (side * p.1.toFloat, side * p.2.1.toFloat)
+      -- Thorns and springs are only in the lower half of their squares.
+      let deep := Float.lt (y + side / 2.0) (b.y + b.h)
+      if p.2.2 == '^' && deep && s.safe == 0 then
+        let s := hurt s
+        { s with body := { s.body with dy := -8.0 }, rising := false }
+      else if p.2.2 == 'j' && deep && Float.le 0.0 s.body.dy then
+        { s with body := { s.body with dy := -16.0 }, rising := false, ground := false, air := 7, sprung := (p.1, s.steps) :: s.sprung.take 3
+                 news := .spring :: s.news }
+      else if p.2.2 == 'f' && !(s.flag.1 == x + 8.0) && Float.lt s.flag.1 x then
+        { s with flag := (x + 8.0, y + side - bodyH), news := .flag :: s.news }
+      else if p.2.2 == 'P' && s.arrived == 0 then
+        { s with arrived := 1, news := .arrived :: s.news
+                 best := s.best.mapIdx (fun n k => if n == s.level then Nat.max k (s.all - s.letters.length + 1) else k) }
+      else s) s
+
+def meet (s : Play) : Play :=
+  let b := s.body
+  s.animals.enum.foldl (fun s (n, a) =>
+    let c := a.body
+    if a.flat > 0 || s.over || !rectsTouch (b.x + 2.0) (b.y + 3.0) (b.w - 4.0) (b.h - 3.0) (c.x + 3.0) (c.y + 3.0) (c.w - 6.0) (c.h - 3.0) then s
+    else if a.kind == .beetle && Float.lt 0.5 b.dy && Float.lt (b.y + b.h) (c.y + 16.0) then
+      { s with animals := s.animals.mapIdx (fun m d => if m == n then { d with flat := 1 } else d)
+               body := { s.body with dy := -8.5 }, rising := false, ground := false, air := 7
+               news := .squash (c.x + c.w / 2.0, c.y + c.h) :: s.news }
+    else if s.safe > 0 then s
+    else
+      let s := hurt s
+      { s with body := { s.body with dx := if Float.lt b.x c.x then -4.0 else 4.0, dy := -6.0 }, rising := false }) s
+
+def collect (s : Play) : Play :=
+  let b := s.body
+  let (got, rest) := s.letters.partition (fun l => circleTouchesRect l.x l.y 15.0 b.x b.y b.w b.h)
+  { s with letters := rest, news := got.map (fun l => .letter (l.x, l.y)) ++ s.news }
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Play) : Play :=
+  let s := { s with news := [], steps := s.steps + 1 }
+  if s.arrived > 0 then
+    if s.arrived > 40 && i.pressedAny ["Enter", "Space"] then enter s (if s.level + 1 == maps.length then 0 else s.level + 1)
+    else { s with arrived := s.arrived + 1 }
+  else if i.pressed "Enter" then enter s s.level
+  else if s.over then s
+  else if i.pressed "KeyP" then { s with paused := !s.paused }
+  else if s.paused then s
+  else
+    let s := { s with time := s.time + 1, safe := s.safe - 1, rafts := s.rafts.map Raft.step, animals := s.animals.filterMap (Animal.step s.map s.body.x) }
+    let s := feel (go (steer i s))
+    if s.over || s.arrived > 0 then s else collect (meet s)
+
+end Courier

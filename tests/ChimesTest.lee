@@ -1,0 +1,88 @@
+-- expect: levels: 5, chimes 30 40 40 48 62, all in the field true, never one on another true
+-- expect: the board: held at 300, keys to 390, stops at the wall 76, the ball starts there true
+-- expect: a ball: up from the board true, left part to the left true, right part to the right true, never flat true
+-- expect: glass: broken by one hit true, 10 points, the ball turns back true
+-- expect: bronze: cracked true, then broken true, 30 points for both; stone stays true, 0 points
+-- expect: gifts: wide 170, three balls 3, slow true, life 4
+-- expect: a lost ball: 2 left, held again true, over after 3 more true, best kept true
+-- expect: a level done: rests true, then level 2 with 40 chimes; after the last won true, again level 1
+-- expect: a player who follows the ball ends level 1 true, without a lost ball true
+-- expect: paused: stands still true, goes on true
+import Game
+import examples.Chimes.Rules
+
+open Game Chimes
+
+def yes (b : Bool) : String := toString b
+
+def new : Play := newPlay (.seed 7) 0
+
+def run : Nat → Input → Play → Play
+  | 0, _, s => s
+  | n + 1, i, s => run n i (step i s)
+
+/-- The mouse stays where it was. -/
+def still : Input := { mouseX := 400.0 }
+
+def press (k : String) (s : Play) : Play := step { still with fresh := [k], keys := [k] } s
+
+def n (x : Float) : String := Canvas.inParts 1.0 x
+
+def flying (s : Play) (b : Ball) : Play := { s with held := false, balls := [b] }
+
+def one (s : Play) : Ball := s.balls.headD { x := 0.0, y := 0.0, dx := 0.0, dy := 0.0 }
+
+/-- Holds the board a little beside the ball. -/
+def follow : Nat → Play → Play
+  | 0, s => s
+  | k + 1, s =>
+    if s.level > 0 || s.rest > 0 then s else
+    let x := (one s).x + 40.0 * Float.sin (s.steps.toFloat * 0.01)
+    follow k (step { mouseX := x, fresh := if s.held then ["Space"] else [] } s)
+
+def main : IO Unit := do
+  let all := levels.map chimesOf
+  let inside := all.all (·.all (fun c => Float.le left c.x && Float.le (c.x + chimeW) right && Float.le (c.y + chimeH) 330.0))
+  let apart := all.all (fun cs => cs.all (fun c => cs.countP (fun d => rectsTouch c.x c.y chimeW chimeH d.x d.y chimeW chimeH) == 1))
+  IO.println s!"levels: {all.length}, chimes {" ".intercalate (all.map (fun c => toString c.length))}, all in the field {inside}, never one on another {apart}"
+
+  let at' := step { mouseX := 300.0 } new
+  let keys := run 10 { mouseX := 300.0, keys := ["ArrowRight"] } at'
+  let wall := run 100 { mouseX := 300.0, keys := ["KeyA"] } at'
+  let off := step { mouseX := 300.0, fresh := ["Mouse0"] } at'
+  IO.println s!"the board: held at {n at'.board}, keys to {n keys.board}, stops at the wall {n wall.board}, the ball starts there {!off.held && Float.lt (Float.abs ((one off).x - 300.0)) 10.0}"
+
+  let down (x : Float) : Ball := one (step still (flying new { x := x, y := boardY - 9.0, dx := 0.0, dy := 5.0 }))
+  let flat := one (step still (flying new { x := 400.0, y := 400.0, dx := 5.0, dy := 0.0 }))
+  IO.println s!"a ball: up from the board {Float.lt (one off).dy 0.0 && Float.lt (down 400.0).dy 0.0}, left part to the left {Float.lt (down 360.0).dx (-2.0)}, right part to the right {Float.lt 2.0 (down 440.0).dx}, never flat {Float.lt 1.0 (Float.abs flat.dy)}"
+
+  let only (stuff : Stuff) : Play :=
+    { new with chimes := [{ column := 5, row := 5, stuff := stuff }, { column := 0, row := 0, stuff := .glass }] }
+  let below : Ball := { x := 369.0, y := 269.0, dx := 0.0, dy := -5.0 }
+  let glass := step still (flying (only .glass) below)
+  IO.println s!"glass: broken by one hit {glass.chimes.length == 1}, {glass.score} points, the ball turns back {Float.lt 0.0 (one glass).dy}"
+  let bronze := step still (flying (only .bronze) below)
+  let gone := step still (flying bronze below)
+  let stone := run 5 still (flying (only .stone) below)
+  IO.println s!"bronze: cracked {bronze.chimes.any (·.cracked)}, then broken {gone.chimes.length == 1}, {gone.score} points for both; stone stays {stone.chimes.length == 2}, {stone.score} points"
+
+  let up := flying new { x := 400.0, y := 400.0, dx := 3.0, dy := -4.0 }
+  let slower := take .slow { up with speed := 8.0 }
+  IO.println s!"gifts: wide {n (take .wide up).boardW}, three balls {(take .three up).balls.length}, slow {Float.lt slower.speed 7.0 && Float.lt (Float.abs (one slower).dy) 7.0}, life {(take .life up).lives}"
+
+  let out : Ball := { x := 100.0, y := 606.0, dx := 0.0, dy := 5.0 }
+  let lost := step still (flying { new with best := 70 } out)
+  let over := (List.range 3).foldl (fun s _ => step still (flying s out)) lost
+  IO.println s!"a lost ball: {lost.lives} left, held again {lost.held}, over after 3 more {over.over}, best kept {(press "Enter" over).best == 70 && !(press "Enter" over).over}"
+
+  let last : List Chime := [{ column := 5, row := 5, stuff := .glass }, { column := 1, row := 1, stuff := .stone }]
+  let done := step still (flying { new with chimes := last } below)
+  let next := run 101 still done
+  let won := run 200 still (flying { new with level := 4, chimes := last } below)
+  IO.println s!"a level done: rests {yes (done.rest > 0)}, then level {next.level + 1} with {next.chimes.length} chimes; after the last won {won.won}, again level {(press "Enter" won).level + 1}"
+
+  let played := follow 12000 new
+  IO.println s!"a player who follows the ball ends level 1 {yes (played.rest > 0)}, without a lost ball {played.lives == 3}"
+
+  let p := press "KeyP" up
+  IO.println s!"paused: stands still {(one (run 50 still p)).y == (one up).y}, goes on {!((one (run 5 still (press "KeyP" p))).y == (one up).y)}"

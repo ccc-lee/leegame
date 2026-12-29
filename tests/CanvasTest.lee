@@ -1,0 +1,32 @@
+-- expect: clear 1016831 circle 1050 -25 300 4294967295 text 0 100 1600 center 4278190208 two lines
+-- expect: polygon 3 0 0 1000 0 0 550 255 round 0 0 1000 500 200 255 gradient 0 0 100 100 255 4294967295 sound noise 80000 10000 200 300 0
+-- expect: half way from black to white 2155905279
+-- expect: 1234567 us, mouse 400.5 20.0, [(true, KeyA), (false, KeyA), (true, Mouse0)]
+-- expect: none none
+-- expect: touch: true false true false true false
+import Game
+
+open Game
+
+def showEvent (e : Event) : Bool × String :=
+  match e with
+  | .down k => (true, k)
+  | .up k => (false, k)
+
+def main : IO Unit := do
+  let picture : List Draw := [.clear (.rgb 0 15 131), .circle 10.5 (-0.25) 3.0 .white,
+    .text 0.0 1.0 16.0 .center (Color.fade (.rgb 255 0 0) 0.5) "two\nlines"]
+  IO.println ((Canvas.encode picture []).replace "\n" " ")
+  let more : List Draw := [.polygon [(0.0, 0.0), (10.0, 0.0), (0.0, 5.5)] .black, .round 0.0 0.0 10.0 5.0 2.0 .black,
+    .gradient 0.0 0.0 1.0 1.0 .black .white]
+  IO.println ((Canvas.encode more [{ wave := .noise, pitch := 800.0, slide := some 100.0 }]).replace "\n" " ")
+  IO.println s!"half way from black to white {(Color.black.mix .white 0.5).rgba}"
+  match Canvas.frameIn "1234567 4005 200 +KeyA -KeyA +Mouse0" with
+  | some f => IO.println s!"{f.now} us, mouse {f.mouseX} {f.mouseY}, {f.events.map showEvent}"
+  | none => IO.println "none"
+  let bad (s : String) : String := if (Canvas.frameIn s).isNone then "none" else "some"
+  IO.println s!"{bad ""} {bad "1 -2 3"}"
+  let touch := [circlesTouch 0.0 0.0 5.0 9.0 0.0 5.0, circlesTouch 0.0 0.0 5.0 11.0 0.0 5.0,
+    rectsTouch 0.0 0.0 10.0 10.0 5.0 5.0 10.0 10.0, rectsTouch 0.0 0.0 10.0 10.0 11.0 0.0 5.0 5.0,
+    circleTouchesRect 0.0 0.0 5.0 4.0 (-10.0) 10.0 20.0, circleTouchesRect 0.0 0.0 5.0 4.0 4.0 10.0 10.0]
+  IO.println ("touch: " ++ " ".intercalate (touch.map toString))

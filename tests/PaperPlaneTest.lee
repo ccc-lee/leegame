@@ -1,0 +1,106 @@
+-- expect: flies: right 48, slowly 22, to the edge 520, after the mouse true, keys take over true
+-- expect: throws: 1 2 3 4 stars, one every 8 steps true
+-- expect: pages: 3, with 44 62 79 foes, first one at step 90 true
+-- expect: a blot: 5 hits, then 2 droplets, 120 points; every tenth leaves a pencil true
+-- expect: ink: a life less true, one star less 2, the drops near it gone true, safe for a while true
+-- expect: a near miss does nothing true, the wing cannot be hit true
+-- expect: the eraser: no drops true, the crane gone true, 1 left, not twice at once true
+-- expect: gifts: power 2, then no more than 4, erasers 3
+-- expect: the bottle: comes when the page is empty true, spits true, then page 2, after the last page won true
+-- expect: the same seed the same game true, another seed another true
+-- expect: who does nothing loses true, on page 1; best kept true
+-- expect: who dodges gets to page 2 true
+import Game
+import examples.PaperPlane.Rules
+
+open Game PaperPlane
+
+def yes (b : Bool) : String := toString b
+
+def n (x : Float) : String := Canvas.inParts 1.0 x
+
+def run : Nat → Input → Play → Play
+  | 0, _, s => s
+  | k + 1, i, s => run k i (step i s)
+
+def hold (k : String) : Input := { keys := [k] }
+def press (k : String) : Input := { keys := [k], fresh := [k] }
+
+def new : Play := newPlay (.seed 7) 0
+
+/-- Looks where the drops and foes will be, and goes where there are none, under the foe that is nearest. -/
+def dodge (s : Play) : Input :=
+  let goal := match s.gifts, s.foes with
+    | g :: _, _ => g.x
+    | [], f :: _ => f.x
+    | [], [] => 270.0
+  let bad (dx : Float) : Float :=
+    let near := [3.0, 8.0, 14.0, 22.0].map (fun t =>
+      let x := clamp 20.0 (W - 20.0) (s.x + dx * 4.8 * Float.min t 14.0)
+      (s.drops.countP (fun d => circlesTouch (d.x + d.dx * t) (d.y + d.dy * t) 5.0 x s.y 11.0) +
+        s.foes.countP (fun f => circlesTouch f.x (f.y + 1.5 * t) (f.kind.radius + 8.0) x s.y 6.0)).toFloat * 1000.0 / t)
+    near.foldl (· + ·) 0.0 + 0.02 * Float.abs (s.x + dx * 40.0 - goal)
+  let (stay, left, right) := (bad 0.0, bad (-1.0), bad 1.0)
+  if Float.le stay left && Float.le stay right then {} else if Float.lt left right then hold "ArrowLeft" else hold "ArrowRight"
+
+def dodging : Nat → Play → Play
+  | 0, s => s
+  | k + 1, s => if s.over || s.page > 0 then s else dodging k (step (dodge s) s)
+
+/-- The way to the end of the page, without the waves. -/
+def last (page : Nat) (hp : Nat) : Play :=
+  { new with page := page, clock := 5000, foes := [{ born .bottle page 270.0 130.0 with hp := hp }], x := 330.0 }
+
+def main : IO Unit := do
+  let right := run 10 (hold "ArrowRight") new
+  let slow := run 10 { keys := ["ArrowRight", "ShiftLeft"] } new
+  let edge := run 200 (hold "KeyD") new
+  let led := run 60 { mouseX := 100.0, mouseY := 300.0 } (run 2 {} new)
+  let taken := run 10 { keys := ["ArrowRight"], mouseX := 100.0, mouseY := 300.0 } led
+  IO.println s!"flies: right {n (right.x - new.x)}, slowly {n (slow.x - new.x)}, to the edge {n edge.x}, after the mouse {Float.lt (Float.abs (led.x - 100.0) + Float.abs (led.y - 300.0)) 1.0}, keys take over {Float.lt 130.0 taken.x}"
+
+  let thrown := [1, 2, 3, 4].map (fun p => (run 8 {} { new with power := p }).stars.length)
+  IO.println s!"throws: {" ".intercalate (thrown.map toString)} stars, one every 8 steps {(run 40 {} new).stars.length == 5}"
+
+  let early := run 90 {} new
+  IO.println s!"pages: {pages.length}, with {" ".intercalate (pages.map (fun p => toString (p.map (·.count)).sum))} foes, first one at step 90 {early.foes.isEmpty && (step {} early).foes.length == 1}"
+
+  let quiet : Play := { new with clock := 300, safe := 0 }
+  let blot := { quiet with foes := [{ born .blot 0 270.0 300.0 with hp := strength .blot 0 }] }
+  let hits := (List.range 100).foldl (fun (acc : Nat × Play) _ =>
+    if acc.2.gone > 0 then acc else (if acc.2.news.contains .struck then acc.1 + 1 else acc.1, step {} acc.2)) (0, blot)
+  let tenth := run 100 {} { blot with gone := 9 }
+  IO.println s!"a blot: {hits.1 + 1} hits, then {(hits.2.foes.filter (·.kind == .droplet)).length} droplets, {hits.2.score} points; every tenth leaves a pencil {tenth.gifts.any (·.gift == .pencil) || tenth.power == 2}"
+
+  let here : Dot := { x := new.x, y := new.y, dx := 0.0, dy := 0.0 }
+  let hit := step {} { quiet with power := 3, drops := [here, { here with x := 350.0 }, { here with x := 30.0, y := 100.0 }] }
+  let again := step {} { hit with drops := [here] }
+  IO.println s!"ink: a life less {hit.lives == 2 && hit.news.contains .hurt}, one star less {hit.power}, the drops near it gone {hit.drops.length == 1}, safe for a while {again.lives == 2}"
+  let miss := step {} { quiet with drops := [{ here with y := here.y - 12.0 }] }
+  let wing := step {} { quiet with drops := [{ here with x := here.x + 16.0, y := here.y + 12.0 }] }
+  IO.println s!"a near miss does nothing {miss.lives == 3}, the wing cannot be hit {wing.lives == 3}"
+
+  let full := { quiet with drops := [{ here with x := 100.0, y := 100.0 }], foes := [born .crane 0 100.0 200.0] }
+  let wiped := step (press "Space") full
+  let twice := step (press "Space") (step {} wiped)
+  IO.println s!"the eraser: no drops {wiped.drops.isEmpty}, the crane gone {wiped.foes.isEmpty}, {wiped.erasers} left, not twice at once {twice.erasers == 1}"
+
+  let give (g : Gift) (s : Play) : Play := step {} { s with gifts := [{ gift := g, x := s.x, y := s.y }] }
+  let more := (List.range 5).foldl (fun s _ => give .pencil s) quiet
+  IO.println s!"gifts: power {(give .pencil quiet).power}, then no more than {more.power}, erasers {(give .eraser quiet).erasers}"
+
+  let comes := step {} { new with clock := 5000 }
+  let spits := run 200 {} { last 0 200 with safe := 999 }
+  let empty := run 60 {} { last 0 1 with safe := 999 }
+  let next := run 200 {} { empty with safe := 999 }
+  IO.println s!"the bottle: comes when the page is empty {comes.foes.any (·.kind == .bottle)}, spits {yes (spits.drops.length > 10)}, then page {next.page + 1}, after the last page won {(run 60 {} { last 2 1 with safe := 999 }).won}"
+
+  let place (s : Play) : List String := s.foes.map (fun f => n (f.x * 100.0))
+  let later (seed : Nat) : List String := place (run 400 {} (newPlay (.seed seed) 0))
+  IO.println s!"the same seed the same game {later 7 == later 7}, another seed another {later 7 != later 8}"
+
+  let idle := run 3000 {} new
+  let more := step (press "Enter") { idle with best := 900 }
+  IO.println s!"who does nothing loses {idle.over}, on page {idle.page + 1}; best kept {more.best == 900 && more.score == 0}"
+  let good := dodging 6000 new
+  IO.println s!"who dodges gets to page 2 {yes (good.page > 0)}"

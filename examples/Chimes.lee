@@ -1,0 +1,165 @@
+-- 敲風鈴: a 2D game on leegame, with sounds.
+-- Run: lee run examples/Chimes.lee   (or: lee build -o build/Chimes examples/Chimes.lee && ./build/Chimes)
+--
+-- Keep the ball in the air and ring all the wind chimes. Every row has its own note. The rules are in
+-- examples/Chimes/Rules.lee.
+import Game
+import Chimes.Rules
+
+open Game Chimes
+
+/-! ## Sounds -/
+
+/-- The notes of the rows, from the highest: a scale of five notes, in which everything goes together. -/
+def rowKey (row : Nat) : Nat := [88, 86, 84, 81, 79, 76, 74, 72].getD row 69
+
+/-- A small bell: a note, and a softer one far above it that is gone sooner. -/
+def bell (n : Nat) (volume : Float) : List Sound :=
+  [{ pitch := key n, length := 1.1, volume := volume }, { pitch := key n * 2.76, length := 0.35, volume := volume * 0.35 }]
+
+def Chimes.News.sounds : News → List Sound
+  | .hit c broke => match c.stuff with
+    | .stone => [{ wave := .triangle, pitch := 190.0, slide := some 120.0, length := 0.12, volume := 0.3 }]
+    | _ => bell (rowKey c.row) (if broke then 0.3 else 0.18) ++
+      (if broke then [{ wave := .noise, pitch := 9000.0, length := 0.08, volume := 0.05 }] else [])
+  | .board => [{ wave := .triangle, pitch := 330.0, slide := some 220.0, length := 0.09, volume := 0.35 }]
+  | .wall => [{ wave := .triangle, pitch := 520.0, length := 0.04, volume := 0.1 }]
+  | .caught _ => [72, 76, 79].enum.map (fun (n, k) => { pitch := key k, length := 0.3, volume := 0.25, delay := 0.07 * n.toFloat })
+  | .lost => [{ wave := .triangle, pitch := 300.0, slide := some 90.0, length := 0.5, volume := 0.4 }]
+  | .cleared => [72, 76, 79, 84, 88].enum.flatMap (fun (n, k) => (bell k 0.25).map (fun s => { s with delay := 0.11 * n.toFloat }))
+  | .over => [64, 60, 57, 52].enum.map (fun (n, k) => { pitch := key k, length := 0.7, volume := 0.3, delay := 0.2 * n.toFloat })
+
+/-! ## The picture
+
+What flies about is only for the eye, so it is kept beside the rules. -/
+
+structure Spark where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  age : Float := 0.0
+  color : Color
+
+structure Show where
+  play : Play
+  sparks : List Spark := []
+  /-- Where the first ball was. -/
+  trail : List (Float × Float) := []
+
+def cream : Color := .rgb 255 244 220
+def wood : Color := .rgb 92 58 46
+def soft : Color := cream.fade 0.65
+
+def rowColors : List Color :=
+  [.rgb 236 110 118, .rgb 244 150 96, .rgb 246 200 96, .rgb 130 200 140, .rgb 92 184 204, .rgb 126 146 226, .rgb 186 130 214]
+
+def rowColor (row : Nat) : Color := rowColors.getD row (.rgb 220 120 170)
+
+def Chimes.Chime.color (c : Chime) : Color := match c.stuff with
+  | .glass => rowColor c.row
+  | .bronze => if c.cracked then .rgb 196 150 88 else .rgb 160 112 62
+  | .stone => .rgb 108 112 124
+
+/-- Shards of a chime that broke. -/
+def shards (steps : Nat) (c : Chime) : List Spark :=
+  (List.range 9).map (fun n =>
+    let a := (n * 40 + steps * 7 % 40).toFloat * Float.pi / 180.0
+    let v := 1.2 + (n * 5 % 7).toFloat * 0.3
+    { x := c.x + 6.0 + 5.0 * n.toFloat, y := c.y + chimeH / 2.0, dx := v * Float.cos a, dy := v * Float.sin a - 0.8, color := c.color })
+
+def follow (i : Input) (s : Show) : Show :=
+  let play := step i s.play
+  let new := play.news.flatMap (fun n => match n with
+    | .hit c true => shards play.steps c
+    | _ => [])
+  let old := s.sparks.filterMap (fun p =>
+    if Float.lt 1.0 p.age then none
+    else some { p with x := p.x + p.dx, y := p.y + p.dy, dy := p.dy + 0.09, age := p.age + 0.025 })
+  let trail := match play.balls with
+    | [] => []
+    | b :: _ => ((b.x, b.y) :: s.trail).take 12
+  if play.paused then { s with play := play } else { play := play, sparks := new ++ old, trail := trail }
+
+/-- A chime hangs on a thread and has a strip of paper below, which swings. -/
+def Chimes.Chime.draw (steps : Nat) (c : Chime) : List Draw :=
+  let sway := Float.sin (steps.toFloat * 0.03 + c.x * 0.02) * 1.5 +
+    Float.sin (steps.toFloat * 0.5) * c.swing.toFloat * 0.12
+  let color := c.color
+  let mid := c.x + chimeW / 2.0
+  [.line mid (c.y + chimeH) (mid + sway) (c.y + chimeH + 9.0) 1.0 (cream.fade 0.5),
+   .rect (mid - 4.0 + sway) (c.y + chimeH + 5.0) 8.0 5.0 (cream.fade 0.75),
+   .round c.x c.y chimeW chimeH 8.0 color,
+   .round (c.x + 5.0) (c.y + 3.0) (chimeW - 10.0) 4.0 2.0 (Color.white.fade (if c.stuff == .glass then 0.5 else 0.22)),
+   .round (c.x + 2.0) (c.y + chimeH - 5.0) (chimeW - 4.0) 4.0 2.0 (Color.black.fade 0.12)] ++
+  (if c.stuff == .bronze && !c.cracked then [.round (c.x + 8.0) (c.y + 8.0) (chimeW - 16.0) 2.0 1.0 (.rgb 230 190 120)] else []) ++
+  (if c.cracked then [.line (mid - 6.0) c.y (mid + 1.0) (c.y + 9.0) 1.5 wood, .line (mid + 1.0) (c.y + 9.0) (mid - 4.0) (c.y + chimeH) 1.5 wood] else [])
+
+/-- Hills, one behind the other. -/
+def hill (base height wave shift : Float) (c : Color) : Draw :=
+  .polygon ((0.0, H) :: (List.range 41).map (fun n =>
+    let x := 20.0 * n.toFloat
+    (x, base - height * (0.5 + 0.5 * Float.sin (x * wave + shift)))) ++ [(W, H)]) c
+
+def background : List Draw :=
+  [.gradient 0.0 0.0 W H (.rgb 44 62 104) (.rgb 246 168 128),
+   .circle 610.0 430.0 90.0 (Color.fade (.rgb 255 224 170) 0.18), .circle 610.0 430.0 56.0 (.rgb 255 222 168),
+   hill 500.0 70.0 0.011 0.4 (.rgb 150 104 128), hill 540.0 60.0 0.015 2.4 (.rgb 104 78 112), hill 580.0 46.0 0.02 4.0 (.rgb 66 54 86),
+   -- The posts and the roof.
+   .rect 0.0 0.0 left H wood, .rect right 0.0 left H wood, .rect (left - 3.0) 0.0 3.0 H (.rgb 60 38 34), .rect right 0.0 3.0 H (.rgb 60 38 34),
+   .rect 0.0 0.0 W roof wood, .rect 0.0 (roof - 6.0) W 6.0 (.rgb 60 38 34)]
+
+def giftLook : Gift → Color × String
+  | .wide => (.rgb 92 184 204, "寬")
+  | .three => (.rgb 246 200 96, "三")
+  | .slow => (.rgb 130 200 140, "慢")
+  | .life => (.rgb 236 110 118, "命")
+
+def Chimes.Strip.draw (t : Strip) : List Draw :=
+  let (c, s) := giftLook t.gift
+  [.round (t.x - 13.0) (t.y - 13.0) 26.0 28.0 5.0 cream, .rect (t.x - 13.0) (t.y + 9.0) 26.0 3.0 c, .text t.x (t.y - 1.0) 17.0 .center wood s]
+
+def board (s : Play) : List Draw :=
+  let w := s.boardW
+  let x := s.board - w / 2.0
+  -- It blinks before it gets narrow again.
+  let c := if s.wide > 0 && (s.wide > 150 || s.wide / 10 % 2 == 0) then Color.rgb 120 196 204 else .rgb 226 180 112
+  [.round x (boardY + 3.0) w boardH 7.0 (Color.black.fade 0.25), .round x boardY w boardH 7.0 c,
+   .round (x + 6.0) (boardY + 3.0) (w - 12.0) 3.0 1.5 (Color.white.fade 0.45)]
+
+def ball (x y : Float) : List Draw :=
+  [.circle x y (radius + 5.0) (cream.fade 0.22), .circle x y radius cream, .circle (x - 2.5) (y - 2.5) 2.5 .white]
+
+def words (s : Play) : List Draw :=
+  [.text 30.0 26.0 20.0 .left cream s!"{s.score} 分",
+   .text 400.0 26.0 17.0 .center soft s!"第 {s.level + 1} 關，共 {levels.length} 關",
+   .text 770.0 26.0 15.0 .right soft s!"最佳 {s.best}"] ++
+  (List.range s.lives).map (fun n => .circle (575.0 + 18.0 * n.toFloat) 26.0 6.0 cream)
+
+def note (title : String) (lines : List String) : List Draw :=
+  [.rect 0.0 0.0 W H (Color.fade (.rgb 24 22 44) 0.6), .text 400.0 290.0 42.0 .center (.rgb 255 214 140) title] ++
+  lines.enum.map (fun (n, l) => .text 400.0 (345.0 + 30.0 * n.toFloat) 19.0 .center .white l)
+
+def picture (s : Show) : List Draw :=
+  let p := s.play
+  background ++ p.chimes.flatMap (Chime.draw p.steps) ++
+  s.trail.enum.map (fun (n, t) => .circle t.1 t.2 (radius * (1.0 - 0.07 * n.toFloat)) (cream.fade (0.2 - 0.016 * n.toFloat))) ++
+  s.sparks.map (fun q => .circle q.x q.y (4.0 - 2.5 * q.age) (q.color.fade (1.0 - q.age))) ++
+  p.strips.flatMap Strip.draw ++ board p ++
+  (if p.held then ball p.board (boardY - radius) else p.balls.flatMap (fun b => ball b.x b.y)) ++ words p ++
+  (if p.over then note "風停了" [s!"{p.score} 分，敲到第 {p.level + 1} 關", "按 Enter 再玩一次"]
+   else if p.won then note "風鈴都響過了" [s!"{p.score} 分", "按 Enter 再玩一次"]
+   else if p.rest > 0 then [.text 400.0 360.0 34.0 .center cream "敲完了"]
+   else if p.paused then note "暫停" ["按 P 繼續", "按 Enter 重新開始"]
+   else if p.held then
+    [.text 400.0 330.0 18.0 .center cream "用滑鼠或左右鍵移動木板，按空白鍵或滑鼠放球", .text 400.0 358.0 15.0 .center soft "P 暫停，M 開關聲音"]
+   else [])
+
+def chimes : Game Show where
+  title := "敲風鈴"
+  init seed := { play := newPlay (Random.Pcg.seed seed) 0 }
+  update := follow
+  draw := picture
+  sounds s := s.play.news.flatMap News.sounds
+
+def main : IO Unit := chimes.run

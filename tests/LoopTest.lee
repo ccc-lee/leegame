@@ -1,0 +1,43 @@
+-- expect: first frame: 0 steps
+-- expect: sixty frames, on time: 60 steps
+-- expect: sixty frames, early and late in turn: 60 steps
+-- expect: a hundred and twenty frames at twice the speed: 60 steps
+-- expect: after a long pause: 5 steps
+-- expect: a quick press: seen 1 times, held false
+-- expect: a press between two steps: seen 0 times, then 1 times, held true
+-- expect: the same seed and keys: true
+import Game
+
+open Game
+
+structure Count where
+  seed : Nat
+  steps : Nat := 0
+  presses : Nat := 0
+
+/-- Counts its steps, and those that saw the space bar go down. -/
+def counter : Game Count where
+  title := "counter"
+  init seed := { seed := seed }
+  update i s := { s with steps := s.steps + 1, presses := if i.pressed "Space" then s.presses + 1 else s.presses }
+  draw _ := []
+
+def at' (now : Nat) (events : List Event) : FrameIn := { now := now, mouseX := 0.0, mouseY := 0.0, events := events }
+
+def play (frames : List FrameIn) : Loop Count := frames.foldl (Loop.frame counter) (Loop.start counter 7)
+
+def times (ts : List Nat) : Nat := (play (ts.map (fun t => at' t []))).state.steps
+
+def main : IO Unit := do
+  IO.println s!"first frame: {times [5000]} steps"
+  IO.println s!"sixty frames, on time: {times ((List.range 61).map (fun n => 5000 + n * 16667))} steps"
+  IO.println s!"sixty frames, early and late in turn: {times ((List.range 61).map (fun n => 5000 + n * 16667 + n % 2 * 6000))} steps"
+  IO.println s!"a hundred and twenty frames at twice the speed: {times ((List.range 121).map (fun n => 5000 + n * 8334))} steps"
+  IO.println s!"after a long pause: {times [5000, 9000000]} steps"
+  let quick := play [at' 0 [], at' 16667 [.down "Space", .up "Space"], at' 33334 [], at' 50001 []]
+  IO.println s!"a quick press: seen {quick.state.presses} times, held {quick.input.held "Space"}"
+  let early := play [at' 0 [], at' 1000 [.down "Space"]]
+  let later := play [at' 0 [], at' 1000 [.down "Space"], at' 16667 [], at' 33334 []]
+  IO.println s!"a press between two steps: seen {early.state.presses} times, then {later.state.presses} times, held {later.input.held "Space"}"
+  let again := play [at' 0 [], at' 1000 [.down "Space"], at' 16667 [], at' 33334 []]
+  IO.println s!"the same seed and keys: {again.state.steps == later.state.steps && again.state.seed == later.state.seed}"

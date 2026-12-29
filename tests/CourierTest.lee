@@ -1,0 +1,118 @@
+-- expect: villages: 3, 15 rows each true, as wide everywhere true, one start and one mailbox each true
+-- expect: runs: to the right true, looks there true, stops again true, not out of the village true
+-- expect: jumps: a long press 115, a short one 28, a little too early counts too true, not from the air true
+-- expect: a ledge: from below through it onto it true
+-- expect: a letter: taken true, once true
+-- expect: a beetle: flat true, up again true, 3 hearts; from the side 2 hearts; a hedgehog from above 2 hearts
+-- expect: thorns: 2 hearts, then safe for a while true; a spring goes 220 up
+-- expect: a fall: 2 hearts, back at the flag true; three falls and it is over true, again with 3 hearts
+-- expect: a raft: takes one along true
+-- expect: every village can be done: true, with letters 13 10 8
+-- expect: delivered: best 14 0 0, then village 2, after the last 1
+-- expect: who jumps without looking loses true
+import Game
+import examples.Courier.Rules
+
+open Game Courier
+
+def yes (b : Bool) : String := toString b
+
+def n (x : Float) : String := Canvas.inParts 1.0 x
+
+def run' : Nat → Input → Play → Play
+  | 0, _, s => s
+  | k + 1, i, s => run' k i (step i s)
+
+def hold (k : String) : Input := { keys := [k] }
+def press (k : String) : Input := { keys := [k], fresh := [k] }
+
+/-- Ways through the villages that a search has found. Each letter is five steps: `r`ight, `l`eft, `R` and `L` the same with
+a jump, `J` a jump on the spot and `.` nothing. -/
+def ways : List String := [
+  "rrRRRRRRRRRRRRRRRRrRRRRRRRRrRRRRRRRRRRRRrRRRRRRRRRRRRRRRRrRRRRRRRRRrJRRRRRRRRRRRRRRRRRrRRRRRRRRRRRRRRRRRRRRRRrRRRRRRRRRLJRrLRLlLlLrrRl..JRrRRRRRRRRRRRRRRRrJRRRRRRRRRRRRrRrRLRRrRRRRRRRRRRRRRRRRRRRRRRR",
+  "rrRRRRRRRRRRRrJRRRRR.RRRRRRRRRRRRRRrRRRRRRRRRRRRRRRrRRrRlRRRRRRRRrRRRRRRRRRRRRRRrRRRRRRRrJRRRRRRRRrRrRRrLLlrR.RLRRRRrRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRrRrRRRrRRRRRRRRRRRRRRRRrRLll.R..JlLRrRrLLRJJLJJJJJJJJJJJJJJJJJJJJRrRRrRRRrRRRRLlLlRRRl.RJ.RrLlrrRRRRRRRRRRRRrRRRRRRRRRRRRRR",
+  "rrRRRRRRRRRRRrRRRRRRRRRRRrRRRRRrRrRRRRrRRRRRRRRrLRRRRRRRRRRRRRRRRRRRRRRRRR.RRRRRRRRRRRRRRRRrRrRRrLLrLlrR.LlLrrrRRrRLL.rRRRRRRRRRRRR.LLrRRlJRRRRRRRRRRRrRRRRRlR.rRRRRRRRRRRRrRRRRRRRRRRRRRRRRrRrRRRRlRRRRRRRRRRRRrRRRRRRRRRRRRRRRRRRrRRRRRRRRRRRRRRRRRRRRRRRRRRRR"]
+
+def keysOf (c : Char) : List String :=
+  if c == 'r' then ["ArrowRight"] else if c == 'l' then ["ArrowLeft"] else if c == 'R' then ["ArrowRight", "Space"]
+  else if c == 'L' then ["ArrowLeft", "Space"] else if c == 'J' then ["Space"] else []
+
+def go (s : Play) (way : String) : Play :=
+  (way.toList.foldl (fun (acc : Bool × Play) c =>
+    let keys := keysOf c
+    let jump := keys.contains "Space"
+    let i : Input := { keys := keys, fresh := if jump && !acc.1 then ["Space"] else [] }
+    (jump, run' 4 { i with fresh := [] } (step i acc.2))) (false, s)).2
+
+/-- A small village for one thing at a time. -/
+def small (rows : List String) : Play :=
+  let map := Tiles.read side rows
+  { newPlay with map := map, animals := [], rafts := [], letters := [], body := { x := 48.0, y := 86.0, w := bodyW, h := bodyH }, flag := (48.0, 86.0) }
+
+def flat : Play := small ["          ", "          ", "          ", "##########"]
+
+/-- How high the feet get above the ground of `flat`. -/
+def highest : Nat → Input → Play → Float
+  | 0, _, _ => 0.0
+  | k + 1, i, s => Float.max (120.0 - (s.body.y + s.body.h)) (highest k i (step i s))
+
+def at' (s : Play) (x y dy : Float) : Play := { s with body := { s.body with x := x, y := y, dy := dy }, ground := false, air := 9 }
+
+/-- Runs to the right and jumps again and again. -/
+def blind : Nat → Play → Play
+  | 0, s => s
+  | k + 1, s => blind k (step { keys := ["ArrowRight", "Space"], fresh := if s.time % 40 == 0 then ["Space"] else [] } s)
+
+def main : IO Unit := do
+  let all := (List.range maps.length).map (enter newPlay)
+  let count (s : Play) (c : Char) : Nat := (s.map.all (· == c)).length
+  let even := maps.all (fun m => m.all (fun r => r.length == (m.headD "").length))
+  IO.println s!"villages: {all.length}, 15 rows each {maps.all (·.length == 15)}, as wide everywhere {even}, one start and one mailbox each {all.all (fun s => count s '@' == 1 && count s 'P' == 1)}"
+
+  let right := run' 20 (hold "ArrowRight") flat
+  let stop := run' 40 {} right
+  let left := run' 100 (hold "KeyA") flat
+  IO.println s!"runs: to the right {Float.lt 90.0 right.body.x}, looks there {right.right && !left.right}, stops again {stop.body.dx == 0.0}, not out of the village {left.body.x == 0.0}"
+
+  let up := step (press "Space") flat
+  let long := highest 60 (hold "Space") up
+  let short := highest 60 {} up
+  let early := run' 6 {} (step (press "Space") (at' flat 48.0 80.0 1.0))
+  let air := step (press "Space") (at' flat 48.0 20.0 1.0)
+  IO.println s!"jumps: a long press {n long}, a short one {n short}, a little too early counts too {Float.lt early.body.dy 0.0}, not from the air {Float.lt 0.0 air.body.dy}"
+
+  let ledge := small ["          ", " ==       ", "          ", "##########"]
+  let onto := run' 70 (hold "Space") (step (press "Space") ledge)
+  IO.println s!"a ledge: from below through it onto it {onto.ground && n onto.body.y == n (40.0 - bodyH)}"
+
+  let one := step {} { flat with letters := [{ x := 60.0, y := 90.0 }, { x := 300.0, y := 90.0 }] }
+  IO.println s!"a letter: taken {one.letters.length == 1}, once {one.news.length == 1 && (step {} one).news.isEmpty}"
+
+  let animal (k : Kind) : Animal := { kind := k, body := { x := 45.0, y := 98.0, w := 30.0, h := 22.0 } }
+  let above (k : Kind) : Play := run' 3 {} (at' { flat with animals := [animal k] } 48.0 58.0 4.0)
+  let side' := step {} { flat with animals := [animal .beetle] }
+  let squash := above .beetle
+  IO.println s!"a beetle: flat {squash.animals.any (fun a => yes (a.flat > 0) == "true")}, up again {Float.lt squash.body.dy 0.0}, {squash.hearts} hearts; from the side {side'.hearts} hearts; a hedgehog from above {(above .hedgehog).hearts} hearts"
+
+  let thorn := small ["          ", "          ", " ^        ", "##########"]
+  let hurt := run' 2 {} thorn
+  let later := run' 60 {} hurt
+  let spring := small ["          ", "          ", " j        ", "##########"]
+  IO.println s!"thorns: {hurt.hearts} hearts, then safe for a while {later.hearts == hurt.hearts}; a spring goes {n (Float.floor (highest 60 {} (step {} spring) / 10.0) * 10.0)} up"
+
+  let pit := { small ["          ", "          ", "          ", "###   ####"] with flag := (50.0, 86.0) }
+  let fall (s : Play) : Play := run' 40 {} (at' s 160.0 100.0 0.0)
+  let back := (List.range 40).foldl (fun s _ => if s.hearts < 3 then s else step {} s) (at' pit 160.0 100.0 0.0)
+  let over := fall (fall (fall pit))
+  IO.println s!"a fall: {back.hearts} hearts, back at the flag {back.body.x == 50.0}; three falls and it is over {over.over}, again with {(step (press "Enter") over).hearts} hearts"
+
+  let raft := { small ["          ", "          ", "          ", "          "] with rafts := [{ x := 20.0, y := 121.0, dx := 1.5, dy := 0.0, way := 200.0 }] }
+  let ride := run' 60 {} raft
+  IO.println s!"a raft: takes one along {ride.ground && Float.lt 125.0 ride.body.x}"
+
+  let ends := (all.zip ways).map (fun (s, w) => go s w)
+  IO.println s!"every village can be done: {ends.all (fun s => yes (s.arrived > 0) == "true" && s.hearts == 3)}, with letters {" ".intercalate (ends.map (fun s => toString (s.all - s.letters.length)))}"
+  let first := run' 50 {} (ends.headD newPlay)
+  let last := run' 50 {} (ends.getLastD newPlay)
+  IO.println s!"delivered: best {" ".intercalate (first.best.map toString)}, then village {(step (press "Space") first).level + 1}, after the last {(step (press "Space") last).level + 1}"
+  IO.println s!"who jumps without looking loses {(blind 2400 newPlay).over}"

@@ -1,0 +1,213 @@
+import Game.Draw
+
+/-! # What a 3D game draws
+
+A `Scene` is data, as `Draw` is: solids, lights and a camera. A `Backend3D` (`Game.Loop3D`) shows it; nothing here knows
+which library draws. x goes to the right, y up and z towards you, so -z is into the picture. One unit is what you like, a
+metre for example. Angles are in radians, anticlockwise when their axis points at you. -/
+
+namespace Game
+
+/-- A point or a direction. -/
+structure Vec3 where
+  x : Float := 0.0
+  y : Float := 0.0
+  z : Float := 0.0
+  deriving BEq, Repr
+
+namespace Vec3
+
+instance : Add Vec3 := ⟨fun a b => ⟨a.x + b.x, a.y + b.y, a.z + b.z⟩⟩
+instance : Sub Vec3 := ⟨fun a b => ⟨a.x - b.x, a.y - b.y, a.z - b.z⟩⟩
+
+/-- `k` times as long. -/
+def scale (a : Vec3) (k : Float) : Vec3 := ⟨a.x * k, a.y * k, a.z * k⟩
+
+def dot (a b : Vec3) : Float := a.x * b.x + a.y * b.y + a.z * b.z
+
+/-- At right angles to both. -/
+def cross (a b : Vec3) : Vec3 := ⟨a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x⟩
+
+def length (a : Vec3) : Float := Float.sqrt (a.dot a)
+
+/-- How far it is from one point to another. -/
+def distance (a b : Vec3) : Float := (a - b).length
+
+/-- The same direction, one unit long. Zero stays zero. -/
+def unit (a : Vec3) : Vec3 := if a.length == 0.0 then a else a.scale (1.0 / a.length)
+
+/-- From `a` (at 0.0) to `b` (at 1.0). -/
+def mix (a b : Vec3) (t : Float) : Vec3 := a + (b - a).scale t
+
+end Vec3
+
+/-- How a solid is turned (a unit quaternion). `a * b` turns by `b` first and then by `a`. -/
+structure Turn where
+  w : Float := 1.0
+  x : Float := 0.0
+  y : Float := 0.0
+  z : Float := 0.0
+  deriving BEq, Repr
+
+namespace Turn
+
+/-- Not turned. -/
+def none : Turn := {}
+
+def around (axis : Vec3) (angle : Float) : Turn :=
+  let a := axis.unit.scale (Float.sin (angle / 2.0))
+  { w := Float.cos (angle / 2.0), x := a.x, y := a.y, z := a.z }
+
+/-- Nods: what points at you (z) goes down. -/
+def aroundX (angle : Float) : Turn := around ⟨1.0, 0.0, 0.0⟩ angle
+
+/-- Turns where it stands: what points at you (z) goes to the right (x). -/
+def aroundY (angle : Float) : Turn := around ⟨0.0, 1.0, 0.0⟩ angle
+
+/-- Leans: what points to the right (x) goes up. -/
+def aroundZ (angle : Float) : Turn := around ⟨0.0, 0.0, 1.0⟩ angle
+
+instance : Mul Turn := ⟨fun a b =>
+  { w := a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    x := a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+    y := a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+    z := a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w }⟩
+
+/-- Where the turn takes a point. -/
+def apply (t : Turn) (v : Vec3) : Vec3 :=
+  let q : Vec3 := ⟨t.x, t.y, t.z⟩
+  let c := (q.cross v).scale 2.0
+  v + c.scale t.w + q.cross c
+
+/-- The turn that takes everything back. -/
+def back (t : Turn) : Turn := { w := t.w, x := -t.x, y := -t.y, z := -t.z }
+
+end Turn
+
+/-- The shape of a solid. Its `pos` is the middle. -/
+inductive Shape3 where
+  /-- Along x, y and z. -/
+  | box (w h d : Float)
+  | ball (r : Float)
+  /-- A ball that is as wide, high and deep as this. -/
+  | oval (w h d : Float)
+  /-- Upright, as are the next two. -/
+  | cylinder (r h : Float)
+  | cone (r h : Float)
+  /-- With four sides. -/
+  | pyramid (w h d : Float)
+  /-- Lying flat: from the middle to the middle of the tube, and the tube's own radius. -/
+  | ring (r tube : Float)
+  /-- Flat, `w` along x and `d` along z. It is only seen from above. -/
+  | floor (w d : Float)
+  deriving BEq, Repr
+
+/-- A thing in the scene. -/
+structure Solid where
+  shape : Shape3
+  pos : Vec3 := {}
+  turn : Turn := .none
+  /-- With `Color.fade`, one can see through it; then it throws no shadow. -/
+  color : Color := .white
+  /-- From 0.0 (a mirror for the lights) to 1.0 (chalk). -/
+  rough : Float := 0.8
+  /-- From 0.0 to 1.0 (metal). -/
+  metal : Float := 0.0
+  /-- How much it shines by itself, in its own colour: 1.0 shows the whole colour in the dark. Then it throws no shadow.
+  It does not light other things; that is what `Light.lamp` is for. -/
+  glow : Float := 0.0
+
+/-- The shortest way out of a box around the zero point for a ball at `p` of radius `r`; `half` is half the box's size. -/
+def outOfBox (half p : Vec3) (r : Float) : Option Vec3 :=
+  let inside (h x : Float) := Float.max (-h) (Float.min h x)
+  let away := p - ⟨inside half.x p.x, inside half.y p.y, inside half.z p.z⟩
+  let far := away.length
+  if Float.le r far then none
+  else if Float.lt 0.000001 far then some (away.scale ((r - far) / far))
+  else
+    -- Its middle is in the box: out through the nearest side.
+    let side (x : Float) := if Float.lt x 0.0 then -1.0 else 1.0
+    let x := half.x - Float.abs p.x
+    let y := half.y - Float.abs p.y
+    let z := half.z - Float.abs p.z
+    if Float.le y x && Float.le y z then some ⟨0.0, (y + r) * side p.y, 0.0⟩
+    else if Float.le x z then some ⟨(x + r) * side p.x, 0.0, 0.0⟩
+    else some ⟨0.0, 0.0, (z + r) * side p.z⟩
+
+/-- The shortest way out of the solid for a ball at `p` of radius `r`, when they touch: at right angles to the surface, as
+long as the ball is in it. Only boxes, floors, balls and cylinders have a surface here; nothing touches the others. -/
+def Solid.push (s : Solid) (p : Vec3) (r : Float) : Option Vec3 :=
+  let own := s.turn.back.apply (p - s.pos)
+  let out (half : Vec3) := (outOfBox half own r).map s.turn.apply
+  match s.shape with
+  | .box w h d => out ⟨w / 2.0, h / 2.0, d / 2.0⟩
+  | .floor w d => out ⟨w / 2.0, 0.0, d / 2.0⟩
+  | .ball r' =>
+    let far := own.length
+    if Float.le (r + r') far then none
+    else if far == 0.0 then some ⟨0.0, r + r', 0.0⟩
+    else some ((p - s.pos).scale ((r + r' - far) / far))
+  | .cylinder r' h =>
+    -- Seen from its axis it is a box: the way from the axis, and the height.
+    let far := Float.sqrt (own.x * own.x + own.z * own.z)
+    (outOfBox ⟨r', h / 2.0, 1000.0⟩ ⟨far, own.y, 0.0⟩ r).map (fun v =>
+      let k := if far == 0.0 then 0.0 else v.x / far
+      s.turn.apply ⟨if far == 0.0 then v.x else own.x * k, v.y, own.z * k⟩)
+  | _ => none
+
+/-- A `power` of 1.0 shows a surface that faces the light in its whole colour. -/
+inductive Light where
+  /-- The same from everywhere. -/
+  | ambient (c : Color) (power : Float)
+  /-- From far away, in the direction `dir`. The first sun of a scene throws shadows. -/
+  | sun (dir : Vec3) (c : Color) (power : Float)
+  /-- From a point, to all sides. `power` is what is left one unit away; nothing is left at `reach`. -/
+  | lamp (pos : Vec3) (c : Color) (power reach : Float)
+
+structure Camera where
+  pos : Vec3 := ⟨0.0, 5.0, 10.0⟩
+  /-- What is in the middle of the picture. -/
+  target : Vec3 := {}
+  /-- How much it sees from top to bottom, in degrees. -/
+  view : Float := 50.0
+
+namespace Camera
+
+/-- What is to the right, up and ahead for the camera, each one unit long. -/
+def axes (c : Camera) : Vec3 × Vec3 × Vec3 :=
+  let ahead := (c.target - c.pos).unit
+  let right := (ahead.cross ⟨0.0, 1.0, 0.0⟩).unit
+  (right, right.cross ahead, ahead)
+
+/-- The way from the camera through a point of a picture of this width and height, such as the mouse: everything seen
+there is at `c.pos + (c.ray …).scale t` for some `t` above 0.0. -/
+def ray (c : Camera) (width height x y : Float) : Vec3 :=
+  let (right, up, ahead) := c.axes
+  let k := Float.tan (c.view * Float.pi / 360.0) / (height / 2.0)
+  ahead + right.scale ((x - width / 2.0) * k) + up.scale ((height / 2.0 - y) * k)
+
+/-- Where a point of the scene is in a picture of this width and height; `none` behind the camera. -/
+def seen (c : Camera) (width height : Float) (p : Vec3) : Option (Float × Float) :=
+  let (right, up, ahead) := c.axes
+  let way := p - c.pos
+  let far := way.dot ahead
+  if Float.le far 0.0 then none else
+  let k := height / 2.0 / Float.tan (c.view * Float.pi / 360.0) / far
+  some (width / 2.0 + way.dot right * k, height / 2.0 - way.dot up * k)
+
+end Camera
+
+structure Scene where
+  camera : Camera := {}
+  /-- The colour where nothing is. -/
+  sky : Color := .rgb 135 180 220
+  /-- How far away things are lost in the sky's colour. 0.0: never. -/
+  fog : Float := 0.0
+  lights : List Light := [.ambient .white 0.4, .sun ⟨-1.0, -2.0, -1.0⟩ .white 0.7]
+  /-- There are shadows this far around the camera's target. 0.0: none. The smaller, the finer. -/
+  shadows : Float := 20.0
+  solids : List Solid := []
+  /-- Drawn flat over the scene, in the coordinates of a 2D game: points, words, buttons. -/
+  over : List Draw := []
+
+end Game

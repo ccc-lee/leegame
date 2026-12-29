@@ -1,0 +1,105 @@
+import Game.Draw
+import Game.Input
+import Game.Sound
+
+/-! # The game loop
+
+`update` runs 60 times a second, however fast the screen is: each frame takes as many steps as time has passed. All of
+it is pure, so a test can play a game without a window (`tests/LoopTest.lee`). -/
+
+/-- A game whose state is a `σ`. -/
+structure Game (σ : Type) where
+  title : String
+  /-- The size of the picture in the game's own coordinates. The window scales it. -/
+  width : Nat := 800
+  height : Nat := 600
+  /-- The state at the start, from a random seed. -/
+  init : Nat → σ
+  /-- One step of 1/60 s. -/
+  update : Game.Input → σ → σ
+  draw : σ → List Game.Draw
+  /-- What starts to sound after a step, asked once for each step. -/
+  sounds : σ → List Game.Sound := fun _ => []
+  /-- The key that turns the sound off and on again. -/
+  mute : String := "KeyM"
+
+namespace Game
+
+/-- What comes in with a frame. -/
+structure FrameIn where
+  /-- Microseconds since some fixed moment. -/
+  now : Nat
+  mouseX : Float
+  mouseY : Float
+  /-- What happened since the frame before, in order. -/
+  events : List Event
+
+/-- What a game gives back for a frame: what is seen, and the sounds that start now. -/
+structure Answer (π : Type) where
+  picture : π
+  sounds : List Sound := []
+
+/-- Shows a game: opens a window of this title, width and height, and for each frame of the screen gives what came in
+and draws and plays what it gets back. -/
+structure Backend where
+  run : String → Nat → Nat → (FrameIn → IO (Answer (List Draw))) → IO Unit
+
+/-- The game between two frames. -/
+structure Loop (σ : Type) where
+  state : σ
+  input : Input := {}
+  /-- When the last frame was. -/
+  last : Option Nat := none
+  /-- Time that has passed and is not played yet, in 1/60 µs, so that a step is exactly 1000000. It starts with half a
+  step: frames that come a little early or late still take one step each. -/
+  due : Nat := 500000
+  /-- What the steps of the last frame sound like, in order. -/
+  sounds : List Sound := []
+  muted : Bool := false
+
+/-- A frame takes at most this many steps. If the machine is too slow for more, the game slows down. -/
+def mostSteps : Nat := 5
+
+namespace Loop
+variable {σ : Type}
+
+def start (g : Game σ) (seed : Nat) : Loop σ := { state := g.init seed }
+
+/-- `n` steps, and what they sound like. Only the first sees the keys as just pressed. -/
+def steps (g : Game σ) : Nat → Input → σ → σ × List Sound
+  | 0, _, s => (s, [])
+  | n + 1, i, s =>
+    let s := g.update i s
+    let heard := g.sounds s
+    let (last, later) := steps g n { i with fresh := [] } s
+    (last, heard ++ later)
+
+/-- The game after a frame. Without a step in it, what was pressed waits for the next one. -/
+def frame (g : Game σ) (l : Loop σ) (f : FrameIn) : Loop σ :=
+  let input := f.events.foldl Input.after { l.input with mouseX := f.mouseX, mouseY := f.mouseY }
+  let passed := match l.last with
+    | some t => f.now - t
+    | none => 0
+  let due := l.due + passed * 60
+  let n := Nat.min (due / 1000000) mostSteps
+  let (state, sounds) := steps g n input l.state
+  let muted := if f.events.contains (.down g.mute) then !l.muted else l.muted
+  { state := state
+    sounds := if muted then [] else sounds
+    muted := muted
+    input := if n == 0 then input else { input with fresh := [] }
+    last := some f.now
+    due := due % 1000000 }
+
+end Loop
+
+/-- Plays the game on a backend, from a seed. -/
+def runOn {σ : Type} (g : Game σ) (b : Backend) (seed : Nat) : IO Unit := do
+  let loop ← IO.mkRef (Loop.start g seed)
+  b.run g.title g.width g.height fun f => do
+    let l ← loop.get
+    let l := l.frame g f
+    loop.set l
+    return { picture := g.draw l.state, sounds := l.sounds }
+
+end Game

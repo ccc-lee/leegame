@@ -1,0 +1,260 @@
+import Game
+
+/-! # The rules of 推石燈
+
+A gardener pushes stone lamps onto their plinths; there they start to shine. One can push but not pull, and only one lamp
+at a time. Everything here is a pure function; `examples/StoneLamps.lee` draws it. `tests/StoneLampsTest.lee` solves every
+garden without a window. -/
+
+namespace StoneLamps
+
+open Game
+
+/-- A column and a row. -/
+abbrev Place := Nat × Nat
+
+/-- `#` is a hedge, `o` a lamp, `.` a plinth, `@` the gardener, and `+` the gardener on a plinth. -/
+structure Garden where
+  rows : List String
+  /-- It cannot be done with fewer pushes. -/
+  least : Nat
+
+def gardens : List Garden := [
+  { least := 2
+    rows := [
+      "#######",
+      "#     #",
+      "# @o .#",
+      "#     #",
+      "#######"] },
+  { least := 7
+    rows := [
+      "########",
+      "#  #   #",
+      "# o   .#",
+      "#  #o  #",
+      "# @   .#",
+      "########"] },
+  { least := 13
+    rows := [
+      "#######",
+      "#  ##+#",
+      "#  o .#",
+      "#   o #",
+      "#  ####",
+      "#######"] },
+  { least := 15
+    rows := [
+      "########",
+      "#+ #####",
+      "#.     #",
+      "# o o  #",
+      "#####  #",
+      "########"] },
+  { least := 16
+    rows := [
+      "########",
+      "#@ #####",
+      "# oo ###",
+      "#      #",
+      "###   ##",
+      "### ..##",
+      "########"] },
+  { least := 28
+    rows := [
+      "#########",
+      "#@.. #  #",
+      "# . oo  #",
+      "#  o    #",
+      "### #  ##",
+      "#########"] },
+  { least := 26
+    rows := [
+      "#########",
+      "##@ ### #",
+      "##o ### #",
+      "# o o   #",
+      "#      .#",
+      "#  #  ..#",
+      "#########"] },
+  { least := 23
+    rows := [
+      "########",
+      "#+.  ###",
+      "#.   ###",
+      "#  ooo #",
+      "# #    #",
+      "# #  ###",
+      "########"] },
+  { least := 21
+    rows := [
+      "########",
+      "#####@ #",
+      "#####oo#",
+      "##   o #",
+      "##  . .#",
+      "#.     #",
+      "########"] },
+  { least := 26
+    rows := [
+      "##########",
+      "#  ###@  #",
+      "# o  #   #",
+      "#   o    #",
+      "###o .####",
+      "### ..####",
+      "##########"] },
+  { least := 27
+    rows := [
+      "########",
+      "#@ #####",
+      "# o    #",
+      "#. #####",
+      "#.. ####",
+      "#.oo####",
+      "#  o ###",
+      "#    ###",
+      "########"] },
+  { least := 22
+    rows := [
+      "########",
+      "#  .o ##",
+      "### . ##",
+      "#@ooo ##",
+      "# o..###",
+      "#.  ####",
+      "#   ####",
+      "#   ####",
+      "########"] }]
+
+inductive Way where
+  | left
+  | right
+  | up
+  | down
+  deriving BEq, Repr
+
+def Way.next (w : Way) (p : Place) : Place := match w with
+  | .left => (p.1 - 1, p.2)
+  | .right => (p.1 + 1, p.2)
+  | .up => (p.1, p.2 - 1)
+  | .down => (p.1, p.2 + 1)
+
+/-- What changes with a step, and comes back when it is undone. -/
+structure Stand where
+  gardener : Place
+  facing : Way := .down
+  lamps : List Place
+  moves : Nat := 0
+  pushes : Nat := 0
+  deriving BEq, Repr
+
+inductive News where
+  | walked
+  | pushed
+  /-- A lamp came onto a plinth. -/
+  | lit
+  | blocked
+  | undone
+  | done
+  deriving BEq, Repr
+
+structure Play where
+  level : Nat := 0
+  map : Tiles
+  plinths : List Place
+  now : Stand
+  before : List Stand := []
+  /-- Steps until the gardener has arrived. -/
+  glide : Nat := 0
+  /-- What was asked for on the way there. -/
+  wish : Option Way := none
+  /-- Steps for which the key to undo has been held. -/
+  back : Nat := 0
+  /-- Steps since every lamp shines. -/
+  done : Nat := 0
+  /-- The fewest pushes so far for each garden, or 0. -/
+  best : List Nat := []
+  news : List News := []
+  steps : Nat := 0
+
+/-- Steps for walking one square. -/
+def stride : Nat := 8
+
+def letters (t : Tiles) (ls : List Char) : List Place := (t.all ls.contains).map (fun s => (s.1, s.2.1))
+
+/-- A garden as it is at the start. -/
+def enter (s : Play) (level : Nat) : Play :=
+  let map := Tiles.read 1.0 ((gardens.get? level).map (·.rows) |>.getD [])
+  { s with level := level, map := map, plinths := letters map ['.', '+', '*'], before := [], glide := 0, wish := none, done := 0
+           now := { gardener := (letters map ['@', '+']).headD (1, 1), lamps := letters map ['o', '*'] } }
+
+def newPlay : Play :=
+  enter { map := .read 1.0 [], plinths := [], now := { gardener := (0, 0), lamps := [] }, best := gardens.map (fun _ => 0) } 0
+
+def Play.shines (s : Play) (lamp : Place) : Bool := s.plinths.contains lamp
+
+def Play.solved (s : Play) : Bool := s.now.lamps.all s.shines
+
+def hedge (s : Play) (p : Place) : Bool := s.map.get p.1 p.2 == '#'
+
+/-- One square that way, with the lamp that stands there, if there is room. -/
+def walk (w : Way) (s : Play) : Play :=
+  let n := s.now
+  let to := w.next n.gardener
+  let beyond := w.next to
+  let stay := { s with now := { n with facing := w }, news := .blocked :: s.news }
+  if hedge s to then stay
+  else if n.lamps.contains to then
+    if hedge s beyond || n.lamps.contains beyond then stay else
+    { s with
+      before := n :: s.before, glide := stride
+      now := { gardener := to, facing := w, lamps := n.lamps.map (fun l => if l == to then beyond else l),
+               moves := n.moves + 1, pushes := n.pushes + 1 }
+      news := if s.shines beyond then [.lit, .pushed] else [.pushed] }
+  else { s with before := n :: s.before, glide := stride, news := [.walked]
+                now := { n with gardener := to, facing := w, moves := n.moves + 1 } }
+
+def undo (s : Play) : Play := match s.before with
+  | [] => s
+  | n :: before => { s with now := n, before := before, glide := 0, wish := none, news := [.undone] }
+
+def asked (test : List String → Bool) : Option Way :=
+  if test ["ArrowLeft", "KeyA"] then some .left
+  else if test ["ArrowRight", "KeyD"] then some .right
+  else if test ["ArrowUp", "KeyW"] then some .up
+  else if test ["ArrowDown", "KeyS"] then some .down
+  else none
+
+/-- The best result of a garden, now that it was solved with so many pushes. -/
+def record (s : Play) : List Nat :=
+  s.best.mapIdx (fun n b => if n == s.level && (b == 0 || s.now.pushes < b) then s.now.pushes else b)
+
+/-- One step of 1/60 s. -/
+def step (i : Input) (s : Play) : Play :=
+  let s := { s with news := [], steps := s.steps + 1 }
+  let last := gardens.length - 1
+  if i.pressed "KeyR" then enter s s.level
+  else if i.pressed "KeyN" then enter s (Nat.min last (s.level + 1))
+  else if i.pressed "KeyB" then enter s (s.level - 1)
+  else if s.done > 0 then
+    if s.done > 40 && i.pressedAny ["Enter", "Space"] then enter s (if s.level == last then 0 else s.level + 1)
+    else { s with done := s.done + 1 }
+  else if i.heldAny ["KeyZ", "Backspace"] || i.pressedAny ["KeyZ", "Backspace"] then
+    -- One for a press; held, more after a moment.
+    let t := { s with back := s.back + 1 }
+    if s.back == 0 || (s.back > 24 && s.back % 5 == 0) then undo t else t
+  else
+    let s := { s with back := 0 }
+    let s := match asked i.pressedAny with
+      | some w => { s with wish := some w }
+      | none => s
+    if s.glide > 1 then { s with glide := s.glide - 1 }
+    else if s.solved then { s with glide := 0, done := 1, best := record s, news := [.done] }
+    else match s.wish, asked i.heldAny with
+      | some w, _ => walk w { s with glide := 0, wish := none }
+      -- Someone who holds a key against a hedge is not told so again and again.
+      | none, some w => let t := walk w { s with glide := 0 }; if t.news.contains .blocked then { t with news := [] } else t
+      | none, none => { s with glide := 0 }
+
+end StoneLamps

@@ -30,4 +30,5 @@ jobs:
           swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "no GPU")'
           sh tests/fps.sh | tee "$GITHUB_STEP_SUMMARY"
           { echo; sh tests/fps.sh 3d; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo; sh tests/fps.sh game Chimes StoneLamps Courier PaperPlane Marble; } | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: leegame

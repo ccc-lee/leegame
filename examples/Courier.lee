@@ -1,0 +1,312 @@
+-- 送信: a game of running and jumping on leegame.
+-- Run: lee run examples/Courier.lee   (or: lee build -o build/Courier examples/Courier.lee && ./build/Courier)
+--
+-- Carry the letters through three villages to the mailbox. The rules are in examples/Courier/Rules.lee, the maps in
+-- examples/Courier/Maps.lee.
+import Game
+import Courier.Rules
+
+open Game Courier
+
+/-! ## Sounds -/
+
+def Courier.News.sounds : News → List Sound
+  | .jump => [{ wave := .square, pitch := 260.0, slide := some 520.0, length := 0.13, volume := 0.07 }]
+  | .land => [{ wave := .noise, pitch := 500.0, slide := some 200.0, length := 0.07, volume := 0.35 }]
+  | .letter _ => [84, 91].enum.map (fun (n, k) => { pitch := key k, length := 0.35, volume := 0.2, delay := 0.06 * n.toFloat })
+  | .squash _ => [{ wave := .triangle, pitch := 300.0, slide := some 80.0, length := 0.16, volume := 0.45 }]
+  | .spring => [{ wave := .triangle, pitch := 180.0, slide := some 800.0, length := 0.3, volume := 0.35 }]
+  | .hurt => [{ wave := .saw, pitch := 330.0, slide := some 110.0, length := 0.28, volume := 0.16 }]
+  | .flag => [67, 74].enum.map (fun (n, k) => { wave := .triangle, pitch := key k, length := 0.4, volume := 0.3, delay := 0.1 * n.toFloat })
+  | .arrived => [72, 76, 79, 84].enum.map (fun (n, k) => { wave := .triangle, pitch := key k, length := 0.6, volume := 0.32, delay := 0.12 * n.toFloat })
+  | .over => [60, 56, 53, 48].enum.map (fun (n, k) => { wave := .triangle, pitch := key k, length := 0.6, volume := 0.35, delay := 0.18 * n.toFloat })
+
+/-- A tune for walking, soft and low. -/
+def tune : Tune := .read 14 { wave := .triangle, length := 0.32, volume := 0.1 }
+  "C4 . G4 E4 . G4 A4 . F3 . C4 A3 . C4 F4 . G3 . D4 B3 . D4 G4 . C4 . E4 G4 E4 D4 C4 .
+   A3 . E4 C4 . E4 A4 . D3 . A3 F3 . A3 D4 . G3 . D4 B3 D4 G4 F4 D4 C4 . G3 . C4 . . ."
+
+def sounds (s : Play) : List Sound :=
+  s.news.flatMap News.sounds ++ (if s.over || s.paused || s.arrived > 0 then [] else tune.now (s.time - 1))
+
+/-! ## The three times of day -/
+
+structure Day where
+  top : Color
+  bottom : Color
+  sun : Color
+  sunY : Float
+  far : Color
+  near : Color
+  earth : Color
+  deep : Color
+  grass : Color
+  trees : Color
+
+def morning : Day where
+  top := .rgb 128 190 226
+  bottom := .rgb 250 232 200
+  sun := .rgb 255 246 214
+  sunY := 150.0
+  far := .rgb 158 194 206
+  near := .rgb 122 172 160
+  earth := .rgb 164 118 84
+  deep := .rgb 132 90 66
+  grass := .rgb 112 178 92
+  trees := .rgb 92 150 116
+
+def evening : Day where
+  top := .rgb 104 96 160
+  bottom := .rgb 252 178 126
+  sun := .rgb 255 214 140
+  sunY := 330.0
+  far := .rgb 178 122 150
+  near := .rgb 132 92 130
+  earth := .rgb 134 88 80
+  deep := .rgb 104 66 68
+  grass := .rgb 190 142 78
+  trees := .rgb 104 72 112
+
+def night : Day where
+  top := .rgb 18 26 62
+  bottom := .rgb 70 84 138
+  sun := .rgb 236 238 220
+  sunY := 110.0
+  far := .rgb 50 62 112
+  near := .rgb 38 48 92
+  earth := .rgb 76 74 108
+  deep := .rgb 56 54 86
+  grass := .rgb 86 118 138
+  trees := .rgb 30 40 80
+
+def dayOf (level : Nat) : Day := if level == 0 then morning else if level == 1 then evening else night
+
+def W : Float := 800.0
+def H : Float := 600.0
+
+/-- A row of hills that moves by `shift`. -/
+def hills (base height wave shift : Float) (c : Color) : Draw :=
+  .polygon ((0.0, H) :: (List.range 41).map (fun n =>
+    let x := 20.0 * n.toFloat
+    let a := (x + shift) * wave
+    (x, base - height * (0.5 + 0.3 * Float.sin a + 0.2 * Float.sin (a * 2.3 + 1.0)))) ++ [(W, H)]) c
+
+/-- What is far away goes by more slowly. -/
+def background (d : Day) (level : Nat) (x : Float) : List Draw :=
+  let stars : List Draw := if level < 2 then [] else (List.range 60).map (fun n =>
+    .circle ((n * 197 + 31) % 800).toFloat ((n * n * 61 + n * 17) % 360).toFloat (if n % 5 == 0 then 1.6 else 0.9) (Color.white.fade 0.5))
+  let clouds : List Draw := if level == 2 then [] else (List.range 5).flatMap (fun n =>
+    let at' := n.toFloat * 260.0 - Float.mod (x * 0.12) 260.0 - 60.0
+    let y := 90.0 + ((n + (x * 0.12 / 260.0).toNat) * 53 % 90).toFloat
+    let c := Color.white.fade 0.5
+    [.round at' y 120.0 26.0 13.0 c, .round (at' + 26.0) (y - 16.0) 58.0 34.0 17.0 c])
+  [.gradient 0.0 0.0 W H d.top d.bottom] ++ stars ++
+  [.circle 610.0 d.sunY 62.0 (d.sun.fade 0.25), .circle 610.0 d.sunY 40.0 d.sun] ++ clouds ++
+  [hills 440.0 150.0 0.006 (x * 0.15) d.far, hills 500.0 120.0 0.009 (x * 0.3 + 300.0) d.near] ++
+  (List.range 9).flatMap (fun n =>
+    let k := n + (x * 0.5 / 110.0).toNat
+    let at' := 110.0 * n.toFloat - Float.mod (x * 0.5) 110.0 - 30.0 + (k * 37 % 50).toFloat
+    let h := 60.0 + (k * 29 % 50).toFloat
+    [.rect (at' + 20.0) (540.0 - h) 8.0 (h + 60.0) d.trees, .circle (at' + 24.0) (540.0 - h) 30.0 d.trees,
+     .circle (at' + 8.0) (556.0 - h) 22.0 d.trees, .circle (at' + 42.0) (558.0 - h) 22.0 d.trees])
+
+/-! ## The village -/
+
+def paper : Color := .rgb 252 246 230
+def red : Color := .rgb 214 72 66
+def ink : Color := .rgb 52 40 48
+
+def ground (d : Day) (s : Play) (c r : Nat) : List Draw :=
+  let x := side * c.toFloat
+  let y := side * r.toFloat
+  let odd := (c * 73 + r * 151 + c * r * 29) % 7
+  let open' := r > 0 && !wall (s.map.get c (r - 1))
+  [.rect x y (side + 0.5) (side + 0.5) d.earth] ++
+  (if odd < 3 then [.round (x + 6.0 + 3.0 * odd.toFloat) (y + 20.0) 14.0 7.0 3.5 d.deep] else []) ++
+  (if open' then
+    [.rect x y (side + 0.5) 10.0 d.grass, .round x (y + 4.0) (side / 2.0) 12.0 6.0 d.grass,
+     .round (x + side / 2.0) (y + 4.0) (side / 2.0) 9.0 4.5 d.grass, .rect x y (side + 0.5) 3.0 (Color.white.fade 0.25)] ++
+    (if odd == 5 then [.line (x + 12.0) y (x + 9.0) (y - 7.0) 2.0 d.grass, .line (x + 14.0) y (x + 17.0) (y - 9.0) 2.0 d.grass] else [])
+   else [])
+
+def plank (x y w : Float) : List Draw :=
+  [.round x (y + 1.0) w 11.0 3.0 (.rgb 120 82 58), .round x y w 7.0 3.0 (.rgb 190 140 92)]
+
+/-- What stands still in the village. -/
+def things (d : Day) (s : Play) (p : Nat × Nat × Char) : List Draw :=
+  let (c, r, l) := p
+  let x := side * c.toFloat
+  let y := side * r.toFloat
+  let mid := x + side / 2.0
+  if l == '#' then ground d s c r
+  else if l == '=' then plank x y (side + 0.5) ++ [.rect (mid - 2.0) (y + 11.0) 4.0 7.0 (.rgb 120 82 58)]
+  else if l == '^' then
+    [0.0, 13.0, 26.0].flatMap (fun k =>
+      [.polygon [(x + k, y + side), (x + k + 7.0, y + 15.0), (x + k + 14.0, y + side)] (.rgb 106 60 92),
+       .polygon [(x + k + 5.0, y + 22.0), (x + k + 7.0, y + 15.0), (x + k + 9.0, y + 22.0)] (.rgb 226 130 150)])
+  else if l == 'j' then
+    let since := match s.sprung.find? (fun q => q.1 == c) with | some q => s.steps - q.2 | none => 99
+    let low := if since < 6 then 8.0 else if since < 16 then -5.0 else 0.0
+    [.rect (mid - 7.0) (y + 24.0) 14.0 16.0 paper, .round (mid - 19.0) (y + 14.0 + low) 38.0 17.0 9.0 red,
+     .circle (mid - 9.0) (y + 21.0 + low) 3.0 paper, .circle (mid + 3.0) (y + 19.0 + low) 3.5 paper, .circle (mid + 12.0) (y + 24.0 + low) 2.5 paper]
+  else if l == 'f' then
+    let up := Float.le (x + 8.0) s.flag.1
+    let wave := 3.0 * Float.sin (s.steps.toFloat * 0.12 + x)
+    let top := if up then y - 34.0 else y + 2.0
+    [.rect (mid - 2.0) (y - 38.0) 4.0 78.0 (.rgb 150 118 92), .circle mid (y - 39.0) 4.0 (.rgb 226 190 110),
+     .polygon [(mid + 2.0, top), (mid + 30.0, top + 9.0 + wave), (mid + 2.0, top + 20.0)] (if up then .rgb 92 176 120 else .rgb 170 170 170)]
+  else if l == 'P' then
+    let glad := if s.arrived > 0 then 3.0 * Float.sin (s.arrived.toFloat * 0.4) else 0.0
+    [.rect (mid - 4.0) (y + 10.0) 8.0 30.0 (.rgb 110 80 66), .round (mid - 22.0) (y - 22.0 - glad) 44.0 40.0 10.0 red,
+     .round (mid - 25.0) (y - 27.0 - glad) 50.0 13.0 6.0 (.rgb 178 52 52), .round (mid - 13.0) (y - 9.0 - glad) 26.0 6.0 3.0 ink,
+     .text mid (y + 6.0 - glad) 14.0 .center paper "信"]
+  else []
+
+def Courier.Letter.draw (steps : Nat) (l : Letter) : List Draw :=
+  let y := l.y + 3.0 * Float.sin (steps.toFloat * 0.07 + l.x)
+  [.circle l.x y 20.0 (paper.fade 0.22), .round (l.x - 14.0) (y - 9.0) 28.0 19.0 3.0 paper,
+   .line (l.x - 13.0) (y - 8.0) l.x (y + 2.0) 1.5 (.rgb 190 170 150), .line (l.x + 13.0) (y - 8.0) l.x (y + 2.0) 1.5 (.rgb 190 170 150),
+   .circle l.x (y + 3.0) 3.5 red]
+
+def Courier.Animal.draw (steps : Nat) (a : Animal) : List Draw :=
+  let b := a.body
+  let mid := b.x + b.w / 2.0
+  let foot := b.y + b.h
+  let to := if Float.lt b.dx 0.0 then -1.0 else 1.0
+  let leg := 3.0 * Float.sin (steps.toFloat * 0.3 + b.x * 0.05)
+  match a.kind with
+  | .beetle =>
+    let h := if a.flat > 0 then 6.0 else 20.0
+    let gone := if a.flat > 15 then 1.0 - (a.flat - 15).toFloat / 16.0 else 1.0
+    [.line (mid - 8.0) (foot - 5.0) (mid - 11.0 + leg) foot 3.0 (ink.fade gone), .line (mid + 8.0) (foot - 5.0) (mid + 11.0 - leg) foot 3.0 (ink.fade gone),
+     .circle (mid + to * 13.0) (foot - h * 0.4) (h * 0.32) (ink.fade gone), .round (mid - 15.0) (foot - h - 2.0) 30.0 h (h / 2.0) (Color.fade (.rgb 70 130 178) gone),
+     .line mid (foot - h - 1.0) mid (foot - 3.0) 1.5 (ink.fade gone), .circle (mid - 7.0) (foot - h * 0.6) (h * 0.13) (Color.fade (.rgb 170 220 240) gone),
+     .circle (mid + 7.0) (foot - h * 0.6) (h * 0.13) (Color.fade (.rgb 170 220 240) gone)]
+  | .hedgehog =>
+    (List.range 7).map (fun n =>
+      let t := (n.toFloat / 6.0 * 0.9 + 0.05) * Float.pi
+      let (c, u) := (Float.cos t, Float.sin t)
+      .polygon [(mid + 14.0 * c - 5.0 * u, foot - 5.0 - 13.0 * u - 5.0 * Float.abs c), (mid + 21.0 * c, foot - 5.0 - 23.0 * u),
+        (mid + 14.0 * c + 5.0 * u, foot - 5.0 - 13.0 * u + 5.0 * Float.abs c)] (.rgb 84 58 56)) ++
+    [.circle (mid - 7.0 + leg * 0.6) (foot - 2.0) 3.0 ink, .circle (mid + 7.0 - leg * 0.6) (foot - 2.0) 3.0 ink,
+     .round (mid - 16.0) (foot - 19.0) 32.0 17.0 8.0 (.rgb 112 78 68), .round (mid + to * 11.0 - 8.0) (foot - 14.0) 16.0 12.0 6.0 (.rgb 226 190 150),
+     .circle (mid + to * 19.0) (foot - 8.0) 2.5 ink, .circle (mid + to * 12.0) (foot - 10.0) 1.6 ink]
+
+/-- Round, in a blue coat, with a cap and a bag for the letters. -/
+def courier (s : Play) : List Draw :=
+  let b := s.body
+  let x := b.x + b.w / 2.0
+  let foot := b.y + b.h
+  let to := if s.right then 1.0 else -1.0
+  let walk := if s.ground then 5.0 * Float.sin (b.x * 0.16) * Float.min 1.0 (Float.abs b.dx) else 4.0
+  -- Stretched on the way up, and a little lower with every other step.
+  let tall := if s.ground then Float.abs walk * 0.3 else clamp (-3.0) 3.0 (-b.dy * 0.4)
+  let y := foot - 6.0 - tall
+  let coat := Color.rgb 62 104 176
+  if s.safe / 6 % 2 == 1 && !s.over then [] else
+  [.round (x - 7.0 + walk - 4.0) (foot - 6.0) 9.0 6.0 3.0 ink, .round (x + 5.0 - walk - 4.0) (foot - 6.0) 9.0 6.0 3.0 ink,
+   .round (x - 12.0) (y - 16.0) 24.0 19.0 8.0 coat,
+   .line (x + to * 7.0) (y - 15.0) (x - to * 9.0) (y - 5.0) 2.5 (.rgb 130 84 54),
+   .round (x - to * 11.0 - 7.0) (y - 9.0) 14.0 12.0 3.0 (.rgb 168 112 70), .rect (x - to * 11.0 - 7.0) (y - 5.0) 14.0 1.5 (.rgb 130 84 54),
+   .circle x (y - 22.0) 11.0 (.rgb 246 212 178),
+   .circle (x + to * 3.0) (y - 22.0) 1.6 ink, .circle (x + to * 8.0) (y - 22.0) 1.6 ink, .circle (x + to * 9.0) (y - 18.0) 2.0 (.rgb 240 160 140),
+   .round (x - 11.0) (y - 35.0) 22.0 9.0 4.0 coat, .round (x + to * 7.0 - 8.0) (y - 28.0) 16.0 3.5 1.7 (.rgb 40 70 128), .circle (x + to * 3.0) (y - 31.0) 2.3 (.rgb 244 204 110)]
+
+def world (d : Day) (s : Play) (v : View) : List Draw :=
+  (s.map.under (v.x - W / 2.0) (v.y - H / 2.0) W H).flatMap (things d s) ++
+  s.rafts.flatMap (fun r => plank r.x r.y raftW ++ [.circle (r.x + 8.0) (r.y + 4.0) 2.0 ink, .circle (r.x + raftW - 8.0) (r.y + 4.0) 2.0 ink]) ++
+  s.letters.flatMap (Letter.draw s.steps) ++ s.animals.flatMap (Animal.draw s.steps) ++ courier s
+
+/-! ## Words -/
+
+def heart (x y : Float) (c : Color) : List Draw :=
+  [.circle (x - 4.5) y 5.5 c, .circle (x + 4.5) y 5.5 c, .polygon [(x - 9.6, y + 2.2), (x + 9.6, y + 2.2), (x, y + 13.0)] c]
+
+def clock (steps : Nat) : String :=
+  let t := steps / 60
+  s!"{t / 60}:{String.leftpad 2 '0' (toString (t % 60))}"
+
+def words (s : Play) : List Draw :=
+  let shade := Color.fade (.rgb 24 24 44) 0.55
+  [.round 12.0 10.0 112.0 32.0 16.0 shade, .round 340.0 10.0 120.0 32.0 16.0 shade, .round 648.0 10.0 140.0 32.0 16.0 shade] ++
+  (List.range 3).flatMap (fun n => heart (38.0 + 30.0 * n.toFloat) 22.0 (if n < s.hearts then .rgb 236 88 92 else .rgb 96 104 120)) ++
+  [.round 358.0 18.0 24.0 16.0 3.0 paper, .line 359.0 19.0 370.0 27.0 1.5 (.rgb 190 170 150), .line 381.0 19.0 370.0 27.0 1.5 (.rgb 190 170 150),
+   .text 394.0 27.0 18.0 .left .white s!"{s.all - s.letters.length} / {s.all}",
+   .text 718.0 27.0 16.0 .center .white s!"第 {s.level + 1} 村　{clock s.time}"]
+
+def note (title : String) (lines : List String) : List Draw :=
+  [.round 190.0 200.0 420.0 (110.0 + 30.0 * lines.length.toFloat) 20.0 (Color.fade (.rgb 24 24 44) 0.82),
+   .text 400.0 250.0 34.0 .center (.rgb 255 220 140) title] ++
+  lines.enum.map (fun (n, l) => .text 400.0 (300.0 + 30.0 * n.toFloat) 18.0 .center .white l)
+
+def signs (s : Play) : List Draw :=
+  if s.over then note "今天送不成了" ["按 Enter 從村口再出發"]
+  else if s.arrived > 40 then
+    let got := s!"送到 {s.all - s.letters.length} 封，共 {s.all} 封，花了 {clock s.time}"
+    if s.level + 1 == maps.length then
+      note "三個村子都送完了" [got, s!"全部最多送過 {(s.best.map (· - 1)).sum} 封", "按空白鍵回到第一村"]
+    else note "信送到了" [got, "按空白鍵去下一村"]
+  else if s.paused then note "暫停" ["按 P 繼續", "按 Enter 從村口重來"]
+  else if s.level == 0 && s.time < 420 then
+    [.round 130.0 545.0 540.0 34.0 17.0 (Color.fade (.rgb 24 24 44) 0.6),
+     .text 400.0 562.0 16.0 .center .white "左右鍵跑，空白鍵跳，按久一點跳得高。刺蝟不能踩。P 暫停，M 開關聲音"]
+  else []
+
+/-! ## The game
+
+The view runs a little ahead of the courier, and small dust and stars are only for the eye: both are kept beside the rules. -/
+
+structure Puff where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  color : Color
+  age : Nat := 0
+
+structure Show where
+  play : Play
+  look : Float := 0.0
+  eye : Float := 0.0
+  puffs : List Puff := []
+
+def burst (x y speed : Float) (n : Nat) (c : Color) : List Puff :=
+  (List.range n).map (fun k =>
+    let a := k.toFloat / n.toFloat * 2.0 * Float.pi
+    { x := x, y := y, dx := speed * Float.cos a, dy := speed * Float.sin a, color := c })
+
+def viewOf (s : Show) : View :=
+  View.within { x := s.play.body.x + s.look, y := s.eye } W H s.play.map.width s.play.map.height
+
+def follow (i : Input) (s : Show) : Show :=
+  let p := step i s.play
+  let b := p.body
+  let dust := Color.fade (.rgb 250 240 220) 0.7
+  let new : List Puff := p.news.flatMap (fun n => match n with
+    | .letter q => burst q.1 q.2 2.2 8 (.rgb 255 236 170)
+    | .squash q => burst q.1 q.2 2.0 7 dust
+    | .land => [(b.x, -1.0), (b.x + b.w, 1.0)].map (fun (x, dx) => { x := x, y := b.y + b.h - 2.0, dx := dx, dy := -0.3, color := dust })
+    | .hurt => burst (b.x + b.w / 2.0) (b.y + b.h / 2.0) 2.6 9 (.rgb 236 88 92)
+    | _ => [])
+  if p.paused then { s with play := p } else
+  { play := p
+    look := s.look + ((if p.right then 90.0 else -90.0) - s.look) * 0.03
+    eye := if p.time ≤ 1 then b.y else s.eye + (b.y - s.eye) * 0.12
+    puffs := new ++ s.puffs.filterMap (fun q => if q.age > 24 then none else some { q with x := q.x + q.dx, y := q.y + q.dy, age := q.age + 1 }) }
+
+def picture (s : Show) : List Draw :=
+  let p := s.play
+  let d := dayOf p.level
+  let v := viewOf s
+  background d p.level (v.x - W / 2.0) ++
+  v.look W H (world d p v ++ s.puffs.map (fun q => .circle q.x q.y (4.5 - 0.15 * q.age.toFloat) (q.color.fade (1.0 - q.age.toFloat / 25.0)))) ++
+  words p ++ signs p
+
+def letters : Game Show where
+  title := "送信"
+  init _ := { play := newPlay }
+  update := follow
+  draw := picture
+  sounds s := sounds s.play
+
+def main : IO Unit := letters.run

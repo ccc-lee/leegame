@@ -1,0 +1,77 @@
+-- expect: gardens: 12, as many lamps as plinths true, one gardener each true, closed by hedges true
+-- expect: walks: to the right 1, moves 1; a hedge stops true, facing it true
+-- expect: pushes: the lamp goes too true, pushes 1; not into a hedge true, not two at once true
+-- expect: undone: after 5 moves 5 steps back is the start true, one more changes nothing true, held 5
+-- expect: again: 0 moves true, the lamps back true
+-- expect: solved: all true, with the fewest pushes true
+-- expect: then: shines true, best 2, next garden 2, back to garden 1, the last leads to 1
+import Game
+import examples.StoneLamps.Rules
+
+open Game StoneLamps
+
+def yes (b : Bool) : String := toString b
+
+def run : Nat → Input → Play → Play
+  | 0, _, s => s
+  | n + 1, i, s => run n i (step i s)
+
+/-- Presses a key and waits until the gardener has arrived. -/
+def press (k : String) (s : Play) : Play := run 9 {} (step { fresh := [k], keys := [k] } s)
+
+def keyOf (c : Char) : String :=
+  if c == 'L' then "ArrowLeft" else if c == 'R' then "ArrowRight" else if c == 'U' then "ArrowUp" else "ArrowDown"
+
+def go (s : Play) (ways : String) : Play := ways.toList.foldl (fun s c => press (keyOf c) s) s
+
+/-- A solution of each garden, with as few pushes as there can be (from a search). -/
+def solutions : List String := [
+  "RR",
+  "LUURRRRLDULLDDRRR",
+  "DLLDLLUURDRRRDLULLLDDRULURRRDRULDLULLDDRULURRR",
+  "RDRDRLULLDRURRRRDDLURULLLLDLURDRRURRDDLURULLLL",
+  "RDLDRRDRRULULDLLUURDLDRRURDRDDLLURUULLDRURDDURD",
+  "RDDRRRDRURUULDRDLLLLUURDRDRRULLLLDRURRDDLURULLULLLDDRUDRRLURRRDDLURULLL",
+  "RDDRRLLDLLURRUULDDLDRRRRULRDDRRUULDLLLLUURDLDRRRRURDLULLDLLUURDLDRRRR",
+  "RRRDDLDDRUULULLDRURDRDDLUULUURRDLLRDDRUDRRULLDLULLURURRDLDDRRULDLUURULDL",
+  "RDDLRUULDDLDDRRULUURDLLDRDLLLUURRDRURUULDDLDDRRULUURD",
+  "DDLDLDLUURRLLLLUURDLDRRDRRULULDLLUURDLDRRURDRDDLLURUULLDRURDDURRURRDLLLDLLUURDLDR",
+  "DDDDDRDRRULLULUURDRDULLUUURDDLDDRDDLUURDDRRULLULUURUULDRDDRDULLDRDDLUURDDRRULLUURDLDDRRULDLLUDRUU",
+  "DDRRURURUULDLDDDLLUURDDRURURUULDLDURRDLDLDLLUURRDRULLLDRRLLDDDRUDRUUL"]
+def main : IO Unit := do
+  let new := newPlay
+  let all := (List.range gardens.length).map (enter new)
+  let even := all.all (fun s => s.now.lamps.length == s.plinths.length && s.now.lamps.length > 0 && !s.solved)
+  let one := all.all (fun s => (letters s.map ['@', '+']).length == 1)
+  -- No square but a hedge is at the edge.
+  let closed := all.all (fun s => (s.map.all (· != '#')).all (fun p =>
+    p.1 > 0 && p.2.1 > 0 && p.1 + 1 < s.map.columns && p.2.1 + 1 < s.map.rows.size))
+  IO.println s!"gardens: {all.length}, as many lamps as plinths {even}, one gardener each {one}, closed by hedges {closed}"
+
+  let up := go new "U"
+  let there := go up "R"
+  let wall := go up "U"
+  IO.println s!"walks: to the right {there.now.gardener.1 - up.now.gardener.1}, moves {there.now.moves - up.now.moves}; a hedge stops {wall.now.gardener == up.now.gardener && wall.now.moves == 1}, facing it {wall.now.facing == .up}"
+
+  let pushed := go new "R"
+  let lamp := new.now.lamps.headD (0, 0)
+  let up2 := go new "DRU"
+  let far := go up2 "UU"
+  let second := enter new 1
+  let two := go { second with now := { second.now with gardener := (1, 2), lamps := [(2, 2), (3, 2)] } } "R"
+  IO.println s!"pushes: the lamp goes too {pushed.now.lamps == [(lamp.1 + 1, lamp.2)]}, pushes {pushed.now.pushes}; not into a hedge {up2.now.lamps == [(lamp.1, lamp.2 - 1)] && far.now.lamps == up2.now.lamps}, not two at once {two.now.gardener == (1, 2)}"
+
+  let walked := go new "URDRL"
+  let back := (List.range 5).foldl (fun s _ => press "KeyZ" s) walked
+  let held := run 41 { keys := ["KeyZ"] } walked
+  IO.println s!"undone: after {walked.now.moves} moves {walked.before.length} steps back is the start {back.now == new.now}, one more changes nothing {(press "KeyZ" back).now == new.now}, held {walked.now.moves - held.now.moves}"
+  let again := press "KeyR" walked
+  IO.println s!"again: 0 moves {again.now.moves == 0}, the lamps back {again.now == new.now}"
+
+  let ends := (all.zip solutions).map (fun (s, w) => go s w)
+  IO.println s!"solved: all {ends.length == 12 && ends.all (fun s => s.solved && s.done > 0)}, with the fewest pushes {(ends.zip gardens).all (fun (s, g) => s.now.pushes == g.least)}"
+
+  let first := go new "RR"
+  let next := press "Enter" (run 50 {} first)
+  let last := press "Space" (run 50 {} (ends.getLastD new))
+  IO.println s!"then: shines {yes (first.done > 0)}, best {first.best.headD 0}, next garden {next.level + 1}, back to garden {(press "KeyB" next).level + 1}, the last leads to {last.level + 1}"
